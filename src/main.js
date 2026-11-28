@@ -601,6 +601,7 @@ async function handleLogin(event) {
   const form = new FormData(event.currentTarget);
   const submit = event.currentTarget.querySelector('button[type="submit"]');
   submit.disabled = true;
+  showAuthMessage("Signing in…", false);
   try {
     const { error } = await supabase.auth.signInWithPassword({
       email: String(form.get("email")).trim(),
@@ -927,8 +928,6 @@ async function initialize() {
   bindEvents();
   if (!supabaseConfigReady || !supabase) {
     showAuthMessage("Connect your Supabase project by setting VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.");
-    document.querySelectorAll("#login-form button[type='submit'], #reset-form button[type='submit'], #forgot-password")
-      .forEach((button) => { button.disabled = true; });
     return;
   }
 
