@@ -259,7 +259,6 @@ function renewalRowMarkup(item, full = false) {
   const remaining = daysUntil(policy.renewal_date);
   const timing = remaining === 0 ? "Today" : remaining === 1 ? "Tomorrow" : `${remaining} days`;
   if (!full) {
-    if (lead.follow_up_completed) return "";
     return `<div class="renewal-row">
       <span class="date-tile"><strong>${day}</strong><span>${month}</span></span>
       <span class="renewal-copy"><strong>${safeText(item.full_name)}</strong><span>${safeText(policy.policy_name)} · ${safeText(policy.insurer)}</span></span>
