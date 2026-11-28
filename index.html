@@ -172,8 +172,8 @@
             <section class="card renewals-card">
               <div class="card-heading">
                 <div>
-                  <h2>Coming up</h2>
-                  <p>Your next renewal reminders</p>
+                  <h2>Renewals needing attention</h2>
+                  <p>Overdue and within the next 7 days</p>
                 </div>
                 <button class="text-button" type="button" data-view-link="renewals">View all <span aria-hidden="true">→</span></button>
               </div>
@@ -183,8 +183,8 @@
             <section class="card lead-follow-ups-card">
               <div class="card-heading">
                 <div>
-                  <h2>Lead follow-up</h2>
-                  <p>Upcoming and overdue lead reminders</p>
+                  <h2>Follow-ups needing attention</h2>
+                  <p>Overdue, due today, and the next 7 days</p>
                 </div>
                 <button class="text-button" type="button" data-view-link="leads">View leads <span aria-hidden="true">→</span></button>
               </div>
@@ -217,6 +217,13 @@
               <div class="integration-hint">
                 <span class="integration-icon" aria-hidden="true">✉</span>
                 <p>Email opens a draft in your mail app. Calendar reminders download for import; no external account is connected.</p>
+              </div>
+              <div class="push-reminder-settings">
+                <div>
+                  <strong>Phone reminders</strong>
+                  <small id="push-notification-status" role="status">Get a push reminder one day before and on the due date.</small>
+                </div>
+                <button class="button button-secondary" id="push-notification-button" type="button">Enable push</button>
               </div>
             </section>
           </div>
@@ -263,6 +270,9 @@
                     <option value="">All insurers</option>
                     <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
                   </select>
+                </label>
+                <label class="filter-field">Source
+                  <select class="filter-select" id="client-source-filter"><option value="">All sources</option></select>
                 </label>
                 <label class="filter-field">Policy status
                   <select class="filter-select" id="client-status-filter">
@@ -317,14 +327,22 @@
                     <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
                   </select>
                 </label>
+                <label class="filter-field">Source
+                  <select class="filter-select" id="lead-source-filter"><option value="">All sources</option></select>
+                </label>
+                <label class="filter-field">Pipeline stage
+                  <select class="filter-select" id="lead-stage-filter">
+                    <option value="">All stages</option><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="quote_sent">Quote sent</option><option value="application">Application</option><option value="documents_pending">Documents pending</option><option value="won">Won</option><option value="lost">Lost</option>
+                  </select>
+                </label>
                 <label class="filter-field">Follow-up
                   <select class="filter-select" id="lead-follow-up-filter">
-                    <option value="">All follow-ups</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="upcoming">Upcoming</option><option value="no-date">No date</option><option value="completed">Completed</option>
+                    <option value="">All follow-ups</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="next7">Next 7 days</option><option value="upcoming">Later</option><option value="no-date">No date</option><option value="completed">Completed</option><option value="stale">Stale 14+ days</option>
                   </select>
                 </label>
                 <label class="filter-field">Sort
                   <select class="filter-select" id="lead-sort-filter">
-                    <option value="follow-up-asc">Follow-up soonest</option><option value="name">Name A–Z</option><option value="follow-up-desc">Follow-up latest</option>
+                    <option value="priority">Priority</option><option value="follow-up-asc">Follow-up soonest</option><option value="name">Name A–Z</option><option value="follow-up-desc">Follow-up latest</option>
                   </select>
                 </label>
               </div>
@@ -332,12 +350,16 @@
             <div class="table-wrap">
               <table class="record-table">
                 <thead>
-                  <tr><th>LEAD</th><th>CONTACT</th><th>SOURCE</th><th>AGE / DOB</th><th>INSURANCE / POLICY</th><th>APPLICATION</th><th>FOLLOW-UP</th><th></th></tr>
+                  <tr><th>LEAD</th><th>CONTACT</th><th>SOURCE</th><th>AGE / DOB</th><th>INSURANCE / POLICY</th><th>STAGE</th><th>FOLLOW-UP</th><th></th></tr>
                 </thead>
                 <tbody id="all-leads"></tbody>
               </table>
             </div>
-            <p class="empty-state" id="no-leads" hidden>No leads yet. Add a lead to get started.</p>
+            <div class="empty-state lead-empty-state" id="no-leads" hidden>
+              <strong>No leads yet</strong>
+              <p>Add your first prospect, then move them through your pipeline: New, Contacted, Qualified, Quote sent, Application, Documents pending, Won, or Lost.</p>
+              <button class="button button-primary" type="button" data-open-lead>Add your first lead</button>
+            </div>
             <p class="empty-state" id="no-lead-search-results" hidden>No leads match your search and filters.</p>
           </section>
         </section>
@@ -353,8 +375,30 @@
           </div>
           <section class="card full-list-card">
             <div class="list-toolbar renewal-toolbar">
-              <div><h2>Upcoming renewals <span class="result-count" id="renewal-result-count">0</span></h2><p>Sorted by renewal date</p></div>
-              <span class="legend"><span class="status-dot amber-dot"></span> Next 30 days</span>
+              <div><h2>Policy renewals <span class="result-count" id="renewal-result-count">0</span></h2><p>Overdue and upcoming active policies</p></div>
+              <div class="list-filters renewal-filters">
+                <label class="filter-field">Insurer
+                  <select class="filter-select" id="renewal-insurer-filter">
+                    <option value="">All insurers</option>
+                    <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
+                  </select>
+                </label>
+                <label class="filter-field">Status
+                  <select class="filter-select" id="renewal-status-filter">
+                    <option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="expired">Expired</option>
+                  </select>
+                </label>
+                <label class="filter-field">Due
+                  <select class="filter-select" id="renewal-window-filter">
+                    <option value="">All dates</option><option value="overdue">Overdue</option><option value="today">Today</option><option value="next7">Next 7 days</option><option value="next30">Next 30 days</option>
+                  </select>
+                </label>
+                <label class="filter-field">Sort
+                  <select class="filter-select" id="renewal-sort-filter">
+                    <option value="date-asc">Due soonest</option><option value="date-desc">Due latest</option><option value="name">Client A–Z</option>
+                  </select>
+                </label>
+              </div>
             </div>
             <div class="renewal-full-list" id="all-renewals"></div>
             <p class="empty-state" id="no-renewals" hidden>No upcoming renewals.</p>

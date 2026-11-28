@@ -18,6 +18,7 @@ PolicyDairy is a Vercel-hosted client and policy workspace backed by Supabase Au
    - `supabase/migrations/202611010007_policy_write_privileges.sql`
    - `supabase/migrations/202611010008_add_niva_bupa_insurer.sql`
    - `supabase/migrations/202611280001_lead_follow_up_completion.sql`
+   - `supabase/migrations/202611280002_lead_pipeline_and_push_notifications.sql`
 6. Create the first user from Supabase Authentication, then add that user as the workspace owner by running the SQL below with their Auth user UUID:
 
    ```sql
@@ -34,7 +35,7 @@ PolicyDairy is a Vercel-hosted client and policy workspace backed by Supabase Au
 
 The local `.env.local` is ignored by Git and must never be committed. Set the same two variables in Vercel's project environment-variable settings before deploying.
 
-The migrations create a single `agency` workspace with RLS enabled on all application tables, and add insurer, policy name, application type, applied date, inception date, and optional source fields for clients and leads. Leads record insurance type (Health, Term, Travel, or Other) separately from application type (New or Port), and can be marked as completed for follow-up. Lead age is calculated from date of birth and is not stored separately. Lead records, including date of birth, are visible to authorized members of the agency workspace. Existing policies are backfilled with insurer `Others`, policy name `Not specified`, and type `New`; existing leads are backfilled with insurance type `Other` and application type `New`. Edit those values as needed. Adding an invited user to the Auth project alone does **not** grant workspace access; the user must also have a `workspace_members` row.
+The migrations create a single `agency` workspace with RLS enabled on all application tables, and add insurer, policy name, application type, applied date, inception date, and optional source fields for clients and leads. Leads record insurance type (Health, Term, Travel, or Other) separately from application type (New or Port), can be tracked through a pipeline, and can be marked as completed for follow-up. Stale-lead age is based only on the explicit **Mark contacted** action or the lead creation date, not ordinary edits. Converting a lead atomically creates a client and a pending policy without a renewal date. Lead age is calculated from date of birth and is not stored separately. Lead records, including date of birth, are visible to authorized members of the agency workspace. Existing policies are backfilled with insurer `Others`, policy name `Not specified`, and type `New`; existing leads are backfilled with insurance type `Other` and application type `New`. Edit those values as needed. Adding an invited user to the Auth project alone does **not** grant workspace access; the user must also have a `workspace_members` row.
 
 ## Vercel deployment
 
@@ -53,7 +54,27 @@ PolicyDairy is an installable progressive web app (PWA). Deploy it over HTTPS, t
 
 The service worker caches only the app shell and static app files so the installed interface can open without a connection. Sign-in and all client, lead, and policy data still require an internet connection; private Supabase responses are never cached for offline use. The mobile navigation is fixed at the bottom of the screen for easier one-handed access.
 
-Client and lead lists include search, filters, and sorting. On narrow screens, records display as cards. Lead follow-ups can be rescheduled directly from the list or marked complete. Draft records are not saved to browser storage, to avoid retaining sensitive client information on the device.
+Client, lead, and renewal lists include search/filter/sort controls. On narrow screens, records display as cards. The dashboard highlights overdue and near-term renewals and follow-ups. Lead follow-ups can be rescheduled directly from the list or marked complete; the lead pipeline supports New, Contacted, Qualified, Quote sent, Application, Documents pending, Won, and Lost. Use **Mark contacted** after an actual contact to reset its 14-day stale timer. Draft records are not saved to browser storage, to avoid retaining sensitive client information on the device.
+
+### Optional push reminders
+
+The in-app dashboard reminders work without push setup. To enable phone notifications while the app is closed:
+
+1. Apply `202611280002_lead_pipeline_and_push_notifications.sql` from the migration list above.
+2. Generate a VAPID key pair on a trusted machine with `npx web-push generate-vapid-keys`. Keep the private key secret; do not commit either key.
+3. Add these **Production-only** Vercel environment variables:
+   - `SUPABASE_URL`: Supabase project root URL.
+   - `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role key. This is used only by the server-side reminder function; never use a `VITE_` prefix.
+   - `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`: generated VAPID pair.
+   - `VAPID_SUBJECT`: a contact URI such as `mailto:you@example.com`.
+   - `CRON_SECRET`: a long, random secret for authenticating the scheduled job.
+   - `VITE_VAPID_PUBLIC_KEY`: the matching public key, exposed to the browser so it can request push permission.
+   - `REMINDER_TIME_ZONE` (optional): defaults to `Asia/Kolkata`.
+4. Redeploy after setting environment variables, open PolicyDairy on the phone over HTTPS, and choose **Enable push** on the dashboard. The browser asks for permission.
+
+Generate `CRON_SECRET` locally without sharing it with anyone using `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Add the output directly to Vercel's Production environment variables; never commit it.
+
+Vercel runs `/api/send-reminders` daily at 09:00 Asia/Kolkata (03:30 UTC). It sends opt-in users a generic reminder for incomplete lead follow-ups and active policy renewals due today or tomorrow; notification text contains counts only, not client names or policy details. If you change `REMINDER_TIME_ZONE`, also change the cron schedule in `vercel.json` to the desired local delivery time. Push reminders are not active until the database migration and production environment variables are configured.
 
 ## Email and calendar
 

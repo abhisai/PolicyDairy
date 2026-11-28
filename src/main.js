@@ -3,6 +3,16 @@ import { supabase, supabaseConfigReady } from "./supabase.js";
 const clients = [];
 const leads = [];
 const palette = ["lavender", "mint", "peach", "blue", "rose"];
+const leadStages = [
+  ["new", "New"],
+  ["contacted", "Contacted"],
+  ["qualified", "Qualified"],
+  ["quote_sent", "Quote sent"],
+  ["application", "Application"],
+  ["documents_pending", "Documents pending"],
+  ["won", "Won"],
+  ["lost", "Lost"],
+];
 const panels = {
   dashboard: document.querySelector("#dashboard-view"),
   clients: document.querySelector("#clients-view"),
@@ -20,6 +30,9 @@ let workspaceId = null;
 let workspaceRole = null;
 let toastTimer;
 let installPrompt = null;
+let pushEndpointForCurrentUser = null;
+let serviceWorkerRegistrationPromise = null;
+const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY?.trim() || "";
 
 function dateValue(value) {
   if (!value) return null;
@@ -77,14 +90,42 @@ function primaryPolicy(client) {
   return getPolicies(client)[0] ?? null;
 }
 
-function allRenewals() {
+function allRenewals(includeOverdue = false) {
   return clients.flatMap((client) => getPolicies(client)
     .filter((policy) => {
       const days = daysUntil(policy.renewal_date);
-      return days !== null && days >= 0;
+      return days !== null
+        && policy.status !== "cancelled"
+        && (includeOverdue || days >= 0);
     })
     .map((policy) => ({ ...client, policy })))
-    .sort((a, b) => a.policy.renewal_date.localeCompare(b.policy.renewal_date));
+    .sort((a, b) => a.policy.renewal_date.localeCompare(b.policy.renewal_date)
+      || a.full_name.localeCompare(b.full_name));
+}
+
+function daysSince(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  date.setHours(0, 0, 0, 0);
+  return Math.floor((today.getTime() - date.getTime()) / 86400000);
+}
+
+function isStaleLead(lead) {
+  return !["won", "lost"].includes(lead.stage)
+    && (daysSince(lead.last_contacted_at || lead.created_at) ?? -1) >= 14;
+}
+
+function leadPriority(lead) {
+  const days = lead.follow_up_completed ? null : daysUntil(lead.follow_up_date);
+  if (days !== null && days < 0) return 0;
+  if (days === 0) return 1;
+  if (days !== null && days <= 7) return 2;
+  if (isStaleLead(lead)) return 3;
+  if (days !== null) return 4;
+  return 5;
 }
 
 function announce(message, isError = false) {
@@ -119,6 +160,7 @@ function displaySignIn(message = "") {
   document.querySelector("#reset-form").hidden = true;
   document.querySelector("#password-update-form").hidden = true;
   document.querySelector("#forgot-password").hidden = false;
+  pushEndpointForCurrentUser = null;
   clearAuthMessage();
   if (message) showAuthMessage(message);
 }
@@ -167,7 +209,7 @@ async function loadClients() {
 async function loadLeads() {
   const { data, error } = await supabase
     .from("leads")
-    .select("id, full_name, email, phone, source, date_of_birth, insurer, insurance_type, application_type, policy_name, notes, follow_up_date, follow_up_completed, created_at, updated_at")
+    .select("id, full_name, email, phone, source, date_of_birth, insurer, insurance_type, application_type, policy_name, notes, follow_up_date, follow_up_completed, stage, last_contacted_at, converted_client_id, created_at, updated_at")
     .order("follow_up_date", { ascending: true, nullsFirst: false })
     .order("full_name", { ascending: true });
   if (error) throw error;
@@ -184,6 +226,7 @@ async function showWorkspace(user) {
     authScreen.hidden = true;
     appShell.hidden = false;
     updateUserDisplay(user);
+    await refreshPushNotificationSettings();
   } catch (error) {
     console.error("Could not load the agency workspace.", error);
     await supabase.auth.signOut();
@@ -219,6 +262,9 @@ function rowActions(client) {
   const emailButton = client.email
     ? `<button class="row-action" type="button" data-email="${safeText(client.id)}"><span class="row-action-icon" aria-hidden="true">✉</span> Email draft</button>`
     : "";
+  const whatsappButton = client.phone
+    ? `<button class="row-action" type="button" data-whatsapp-client="${safeText(client.id)}">WhatsApp</button>`
+    : "";
   const policy = primaryPolicy(client);
   const calendarButton = policy?.renewal_date
     ? `<button class="row-action" type="button" data-calendar="${safeText(client.id)}"><span class="row-action-icon" aria-hidden="true">＋</span> Calendar</button>`
@@ -227,7 +273,7 @@ function rowActions(client) {
   const deleteButton = workspaceRole === "owner"
     ? `<button class="row-action delete-action" type="button" data-delete="${safeText(client.id)}">Delete</button>`
     : "";
-  return `<span class="row-actions">${editButton}${emailButton}${calendarButton}${deleteButton}</span>`;
+  return `<span class="row-actions">${editButton}${whatsappButton}${emailButton}${calendarButton}${deleteButton}</span>`;
 }
 
 function renderClientRows(target, items, includeContact = false) {
@@ -257,20 +303,26 @@ function renewalRowMarkup(item, full = false) {
   const day = date ? new Intl.DateTimeFormat(undefined, { day: "2-digit" }).format(date) : "–";
   const month = date ? new Intl.DateTimeFormat(undefined, { month: "short" }).format(date).toUpperCase() : "TBD";
   const remaining = daysUntil(policy.renewal_date);
-  const timing = remaining === 0 ? "Today" : remaining === 1 ? "Tomorrow" : `${remaining} days`;
+  const timing = remaining < 0 ? `Overdue by ${Math.abs(remaining)} day${Math.abs(remaining) === 1 ? "" : "s"}`
+    : remaining === 0 ? "Today" : remaining === 1 ? "Tomorrow" : `${remaining} days`;
+  const timingClass = remaining < 0 ? "renewal-days renewal-overdue" : "renewal-days";
   if (!full) {
     return `<div class="renewal-row">
       <span class="date-tile"><strong>${day}</strong><span>${month}</span></span>
       <span class="renewal-copy"><strong>${safeText(item.full_name)}</strong><span>${safeText(policy.policy_name)} · ${safeText(policy.insurer)}</span></span>
-      <span class="renewal-days">${timing}</span>
+      <span class="${timingClass}">${safeText(timing)}</span>
     </div>`;
   }
   return `<article class="renewal-full-row">
     <span class="date-tile"><strong>${day}</strong><span>${month}</span></span>
     <span class="renewal-client"><strong>${safeText(item.full_name)}</strong><span>${safeText(item.email || "No email provided")}</span></span>
     <span class="renewal-product"><strong>${safeText(policy.policy_name)}</strong><span>${safeText(policy.insurer)} · ${safeText(policy.policy_type)}</span></span>
-    <span class="renewal-days">${timing} · ${formatDate(policy.renewal_date, { month: "short", day: "numeric" })}</span>
-    <span class="row-actions"><button class="row-action" type="button" data-email="${safeText(item.id)}">Email draft</button><button class="row-action" type="button" data-calendar="${safeText(item.id)}">Calendar</button></span>
+    <span class="${timingClass}">${safeText(timing)} · ${formatDate(policy.renewal_date, { month: "short", day: "numeric" })}</span>
+    <span class="row-actions">
+      ${item.phone ? `<button class="row-action" type="button" data-whatsapp-policy="${safeText(policy.id)}">WhatsApp</button>` : ""}
+      ${item.email ? `<button class="row-action" type="button" data-email="${safeText(item.id)}">Email draft</button>` : ""}
+      ${remaining >= 0 ? `<button class="row-action" type="button" data-calendar-policy="${safeText(policy.id)}">Calendar</button>` : ""}
+    </span>
   </article>`;
 }
 
@@ -292,6 +344,10 @@ function renderLeadFollowUps(target, items) {
         <span class="date-tile follow-up-date-tile"><strong>${day}</strong><span>${month}</span></span>
         <span class="renewal-copy"><strong>${safeText(lead.full_name)}</strong><span>${safeText(lead.insurer)} · ${safeText(lead.policy_name)}</span></span>
         <span class="${timingClass}">${safeText(followUpLabel(lead.follow_up_date))}</span>
+        <span class="follow-up-row-actions">
+          <button class="row-action follow-up-toggle" type="button" data-toggle-follow-up="${safeText(lead.id)}">${lead.follow_up_completed ? "Reopen" : "Done"}</button>
+          <button class="row-action" type="button" data-edit-lead="${safeText(lead.id)}">Edit</button>
+        </span>
       </div>`;
     }).join("")
     : '<div class="empty-inline">No upcoming or overdue lead follow-ups.</div>';
@@ -300,10 +356,15 @@ function renderLeadFollowUps(target, items) {
 function followUpLabel(value) {
   const days = daysUntil(value);
   if (days === null) return "Not set";
-  if (days < 0) return `Overdue by ${Math.abs(days)} days`;
+  if (days < 0) return `Overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"}`;
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
   return `${days} days · ${formatDate(value, { month: "short", day: "numeric" })}`;
+}
+
+function stageOptions(selectedStage) {
+  return leadStages.map(([value, label]) =>
+    `<option value="${value}"${selectedStage === value ? " selected" : ""}>${label}</option>`).join("");
 }
 
 function renderLeadRows(target, items) {
@@ -311,61 +372,93 @@ function renderLeadRows(target, items) {
     const age = ageFromDateOfBirth(lead.date_of_birth);
     const followUpDays = daysUntil(lead.follow_up_date);
     const isOverdue = !lead.follow_up_completed && followUpDays !== null && followUpDays < 0;
+    const stale = isStaleLead(lead);
     const followUpText = lead.follow_up_completed ? "Completed" : followUpLabel(lead.follow_up_date);
+    const whatsappButton = lead.phone
+      ? `<button class="row-action" type="button" data-whatsapp-lead="${safeText(lead.id)}">WhatsApp</button>`
+      : "";
+    const conversionAction = lead.converted_client_id
+      ? `<button class="row-action" type="button" data-view-client="${safeText(lead.converted_client_id)}">View client</button>`
+      : `<button class="row-action" type="button" data-convert-lead="${safeText(lead.id)}">Convert to client</button>`;
     return `<tr>
       <td data-label="Lead"><span class="client-person"><span class="client-avatar lavender">${safeText(initialsFor(lead.full_name))}</span><span class="client-name">${safeText(lead.full_name)}</span></span></td>
       <td data-label="Contact">${safeText(lead.phone || "—")}${lead.email ? `<span class="client-sub">${safeText(lead.email)}</span>` : ""}</td>
       <td data-label="Source">${safeText(lead.source || "—")}</td>
       <td data-label="Age / DOB">${age === "" ? "—" : safeText(age)}<span class="client-sub">${formatDate(lead.date_of_birth, { month: "short", day: "numeric", year: "numeric" })}</span></td>
-      <td data-label="Insurance / policy"><span class="policy-name">${safeText(lead.insurer)}</span><span class="policy-ref">${safeText(lead.insurance_type)} insurance · ${safeText(lead.policy_name)}</span></td>
-      <td data-label="Application">${safeText(lead.application_type)}</td>
-      <td data-label="Follow-up"><span class="${isOverdue ? "lead-overdue" : lead.follow_up_completed ? "follow-up-completed" : ""}">${safeText(followUpText)}</span></td>
+      <td data-label="Insurance / policy"><span class="policy-name">${safeText(lead.insurer)}</span><span class="policy-ref">${safeText(lead.insurance_type)} insurance · ${safeText(lead.policy_name)} · ${safeText(lead.application_type)}</span></td>
+      <td data-label="Pipeline stage">
+        <label class="stage-select-wrap"><span class="visually-hidden">Pipeline stage for ${safeText(lead.full_name)}</span>
+          <select class="stage-select" data-lead-stage="${safeText(lead.id)}">${stageOptions(lead.stage)}</select>
+        </label>
+        ${stale ? '<span class="stale-badge">Stale · 14+ days</span>' : ""}
+      </td>
+      <td data-label="Follow-up">
+        <span class="${isOverdue ? "lead-overdue" : lead.follow_up_completed ? "follow-up-completed" : ""}">${safeText(followUpText)}</span>
+        ${lead.follow_up_date ? `<span class="client-sub">Set ${formatDate(lead.follow_up_date, { month: "short", day: "numeric" })}</span>` : ""}
+      </td>
       <td data-label="Actions"><span class="row-actions">
         <button class="row-action" type="button" data-edit-lead="${safeText(lead.id)}">Edit</button>
+        ${whatsappButton}
         ${lead.email ? `<button class="row-action" type="button" data-email-lead="${safeText(lead.id)}">Email</button>` : ""}
         ${lead.follow_up_date ? `<button class="row-action" type="button" data-calendar-lead="${safeText(lead.id)}">Calendar</button>` : ""}
         <button class="row-action follow-up-toggle" type="button" data-toggle-follow-up="${safeText(lead.id)}">${lead.follow_up_completed ? "Reopen" : "Done"}</button>
         <label class="inline-date-field"><span class="visually-hidden">Set follow-up date for ${safeText(lead.full_name)}</span><input type="date" data-follow-up-date="${safeText(lead.id)}" value="${safeText(lead.follow_up_date || "")}" aria-label="Set follow-up date for ${safeText(lead.full_name)}" /></label>
+        <button class="row-action" type="button" data-mark-contacted="${safeText(lead.id)}">Mark contacted</button>
+        ${conversionAction}
         ${workspaceRole === "owner" ? `<button class="row-action delete-action" type="button" data-delete-lead="${safeText(lead.id)}">Delete</button>` : ""}
       </span></td>
     </tr>`;
   }).join("");
 }
 
+function updateSourceFilter(selector, records) {
+  const select = document.querySelector(selector);
+  const currentValue = select.value;
+  const sources = [...new Set(records.map((record) => record.source).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  select.innerHTML = '<option value="">All sources</option>'
+    + sources.map((source) => `<option value="${safeText(source)}">${safeText(source)}</option>`).join("");
+  if (sources.includes(currentValue)) select.value = currentValue;
+}
+
 function render() {
-  const renewals = allRenewals();
-  const next30 = renewals.filter((item) => daysUntil(item.policy.renewal_date) <= 30);
-  const leadFollowUps = leads.filter((lead) => {
-    const days = daysUntil(lead.follow_up_date);
-    return !lead.follow_up_completed && days !== null && days <= 30;
-  });
-  const dashboardLeadFollowUps = leadFollowUps.slice(0, 4);
+  const upcomingRenewals = allRenewals();
+  const allPolicyRenewals = allRenewals(true);
+  const next30 = upcomingRenewals.filter((item) => daysUntil(item.policy.renewal_date) <= 30);
+  const dashboardRenewals = allPolicyRenewals.filter((item) => daysUntil(item.policy.renewal_date) <= 7);
+  const dashboardLeadFollowUps = leads.filter((lead) => {
+    const days = lead.follow_up_completed ? null : daysUntil(lead.follow_up_date);
+    return (days !== null && days <= 7) || isStaleLead(lead);
+  }).sort((a, b) => leadPriority(a) - leadPriority(b)
+    || (a.follow_up_date || "9999").localeCompare(b.follow_up_date || "9999"))
+    .slice(0, 5);
+  const priorityFollowUpCount = leads.filter((lead) => {
+    const days = lead.follow_up_completed ? null : daysUntil(lead.follow_up_date);
+    return (days !== null && days <= 7) || isStaleLead(lead);
+  }).length;
+  const priorityRenewalCount = dashboardRenewals.length;
   const activePolicies = clients.reduce((sum, client) =>
     sum + getPolicies(client).filter((policy) => policy.status === "active").length, 0);
+  updateSourceFilter("#client-source-filter", clients);
+  updateSourceFilter("#lead-source-filter", leads);
   document.querySelector("#total-clients").textContent = clients.length;
   document.querySelector("#active-policies").textContent = activePolicies;
   document.querySelector("#upcoming-renewals").textContent = next30.length;
-  document.querySelector("#follow-ups").textContent = next30.length + leadFollowUps.length;
+  document.querySelector("#follow-ups").textContent = priorityRenewalCount + priorityFollowUpCount;
   document.querySelector("#client-nav-count").textContent = clients.length;
   document.querySelector("#lead-nav-count").textContent = leads.length;
-  document.querySelector("#client-result-count").textContent = clients.length;
-  document.querySelector("#lead-result-count").textContent = leads.length;
-  document.querySelector("#renewal-result-count").textContent = renewals.length;
-  renderRenewalRows(document.querySelector("#dashboard-renewals"), renewals.slice(0, 4));
+  renderRenewalRows(document.querySelector("#dashboard-renewals"), dashboardRenewals.slice(0, 4));
   renderLeadFollowUps(document.querySelector("#dashboard-lead-follow-ups"), dashboardLeadFollowUps);
-  renderRenewalRows(document.querySelector("#all-renewals"), renewals, true);
   renderClientRows(document.querySelector("#recent-clients"), clients.slice(0, 4));
-  renderClientRows(document.querySelector("#all-clients"), clients, true);
-  renderLeadRows(document.querySelector("#all-leads"), leads);
-  document.querySelector("#no-renewals").hidden = renewals.length > 0;
-  document.querySelector("#no-leads").hidden = leads.length > 0;
   filterClients(document.querySelector("#client-search").value);
   filterLeads(document.querySelector("#lead-search").value);
+  filterRenewals();
 }
 
 function filterClients(query) {
   const normalized = query.trim().toLowerCase();
   const insurer = document.querySelector("#client-insurer-filter").value;
+  const source = document.querySelector("#client-source-filter").value;
   const status = document.querySelector("#client-status-filter").value;
   const renewalFilter = document.querySelector("#client-renewal-filter").value;
   const filtered = clients.filter((client) => {
@@ -375,6 +468,7 @@ function filterClients(query) {
       .some((value) => String(value || "").toLowerCase().includes(normalized));
     const policies = getPolicies(client);
     const matchesInsurer = !insurer || policies.some((policy) => policy.insurer === insurer);
+    const matchesSource = !source || client.source === source;
     const clientStatus = policies.some((policy) => policy.status === "active") ? "active"
       : policies.some((policy) => policy.status === "pending") ? "pending"
         : policies.length ? "inactive" : "none";
@@ -384,7 +478,7 @@ function filterClients(query) {
       || (renewalFilter === "no-date" && !renewalDates.length)
       || (renewalFilter === "overdue" && renewalDates.some((date) => daysUntil(date) < 0))
       || (renewalFilter === "next30" && renewalDates.some((date) => daysUntil(date) >= 0 && daysUntil(date) <= 30));
-    return matchesSearch && matchesInsurer && matchesStatus && matchesRenewal;
+    return matchesSearch && matchesInsurer && matchesSource && matchesStatus && matchesRenewal;
   });
   const sortBy = document.querySelector("#client-sort-filter").value;
   filtered.sort((a, b) => {
@@ -396,7 +490,7 @@ function filterClients(query) {
   });
   renderClientRows(document.querySelector("#all-clients"), filtered, true);
   document.querySelector("#client-result-count").textContent = filtered.length;
-  const hasFilters = normalized || insurer || status || renewalFilter;
+  const hasFilters = normalized || insurer || source || status || renewalFilter;
   document.querySelector("#no-clients").hidden = clients.length > 0 || Boolean(hasFilters);
   document.querySelector("#no-search-results").hidden = filtered.length > 0 || !hasFilters;
 }
@@ -404,20 +498,30 @@ function filterClients(query) {
 function filterLeads(query) {
   const normalized = query.trim().toLowerCase();
   const insurer = document.querySelector("#lead-insurer-filter").value;
+  const source = document.querySelector("#lead-source-filter").value;
+  const stage = document.querySelector("#lead-stage-filter").value;
   const followUpFilter = document.querySelector("#lead-follow-up-filter").value;
   const filtered = leads.filter((lead) =>
     [lead.full_name, lead.email, lead.phone, lead.source, lead.insurer, lead.insurance_type, lead.application_type, lead.policy_name, lead.notes, lead.date_of_birth, lead.follow_up_date]
       .some((value) => String(value || "").toLowerCase().includes(normalized))
       && (!insurer || lead.insurer === insurer)
+      && (!source || lead.source === source)
+      && (!stage || lead.stage === stage)
       && (!followUpFilter
         || (followUpFilter === "completed" && lead.follow_up_completed)
         || (followUpFilter === "no-date" && !lead.follow_up_date && !lead.follow_up_completed)
         || (followUpFilter === "overdue" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) < 0)
         || (followUpFilter === "today" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) === 0)
-        || (followUpFilter === "upcoming" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) > 0)));
+        || (followUpFilter === "next7" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) > 0 && daysUntil(lead.follow_up_date) <= 7)
+        || (followUpFilter === "upcoming" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) > 7)
+        || (followUpFilter === "stale" && isStaleLead(lead))));
   const sortBy = document.querySelector("#lead-sort-filter").value;
   filtered.sort((a, b) => {
     if (sortBy === "name") return a.full_name.localeCompare(b.full_name);
+    if (sortBy === "priority") {
+      const priorityDifference = leadPriority(a) - leadPriority(b);
+      if (priorityDifference) return priorityDifference;
+    }
     const dateA = a.follow_up_date;
     const dateB = b.follow_up_date;
     if (!dateA || !dateB) return dateA ? -1 : dateB ? 1 : a.full_name.localeCompare(b.full_name);
@@ -425,9 +529,38 @@ function filterLeads(query) {
   });
   renderLeadRows(document.querySelector("#all-leads"), filtered);
   document.querySelector("#lead-result-count").textContent = filtered.length;
-  const hasFilters = normalized || insurer || followUpFilter;
+  const hasFilters = normalized || insurer || source || stage || followUpFilter;
   document.querySelector("#no-leads").hidden = leads.length > 0 || Boolean(hasFilters);
   document.querySelector("#no-lead-search-results").hidden = filtered.length > 0 || !hasFilters;
+}
+
+function filterRenewals() {
+  const insurer = document.querySelector("#renewal-insurer-filter").value;
+  const status = document.querySelector("#renewal-status-filter").value;
+  const dueWindow = document.querySelector("#renewal-window-filter").value;
+  const sortBy = document.querySelector("#renewal-sort-filter").value;
+  const filtered = allRenewals(true).filter((item) => {
+    const days = daysUntil(item.policy.renewal_date);
+    return (!insurer || item.policy.insurer === insurer)
+      && (!status || item.policy.status === status)
+      && (!dueWindow
+        || (dueWindow === "overdue" && days < 0)
+        || (dueWindow === "today" && days === 0)
+        || (dueWindow === "next7" && days >= 0 && days <= 7)
+        || (dueWindow === "next30" && days >= 0 && days <= 30));
+  });
+  filtered.sort((a, b) => {
+    if (sortBy === "name") return a.full_name.localeCompare(b.full_name);
+    return a.policy.renewal_date.localeCompare(b.policy.renewal_date)
+      * (sortBy === "date-desc" ? -1 : 1);
+  });
+  renderRenewalRows(document.querySelector("#all-renewals"), filtered, true);
+  document.querySelector("#renewal-result-count").textContent = filtered.length;
+  const emptyState = document.querySelector("#no-renewals");
+  emptyState.textContent = allRenewals(true).length
+    ? "No renewals match your filters."
+    : "No policy renewal dates yet.";
+  emptyState.hidden = filtered.length > 0;
 }
 
 function showView(name) {
@@ -588,6 +721,41 @@ function emailLead(lead) {
   const subject = `Following up about ${lead.policy_name}`;
   const body = `Hi ${lead.full_name.split(" ")[0]},\r\n\r\nI wanted to follow up about ${lead.insurer} ${lead.insurance_type} insurance (${lead.application_type}) ${lead.policy_name}${lead.follow_up_date ? ` on ${followUp}` : ""}. Let me know a convenient time to talk.\r\n\r\nBest,`;
   window.location.href = `mailto:${encodeURIComponent(lead.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function openWhatsApp(phone, message) {
+  const rawPhone = String(phone || "").trim();
+  const digits = rawPhone.replace(/\D/g, "");
+  if ((!rawPhone.startsWith("+") && !rawPhone.startsWith("00")) || digits.length < 8 || digits.length > 15) {
+    announce("Add a valid phone number with its country code to use WhatsApp.", true);
+    return;
+  }
+  const internationalNumber = rawPhone.startsWith("00") ? digits.slice(2) : digits;
+  const openedWindow = window.open(
+    `https://wa.me/${internationalNumber}?text=${encodeURIComponent(message)}`,
+    "_blank",
+  );
+  if (!openedWindow) {
+    announce("Allow pop-ups for PolicyDairy to open WhatsApp.", true);
+    return;
+  }
+  openedWindow.opener = null;
+}
+
+function whatsappClient(client) {
+  const policy = primaryPolicy(client);
+  const message = `Hi ${client.full_name.split(" ")[0]}, I wanted to check in about your ${policy?.policy_name || "insurance policy"}${policy?.renewal_date ? ` renewal on ${formatDate(policy.renewal_date)}` : ""}. Let me know a convenient time to talk.`;
+  openWhatsApp(client.phone, message);
+}
+
+function whatsappLead(lead) {
+  const message = `Hi ${lead.full_name.split(" ")[0]}, I wanted to follow up about ${lead.insurer} ${lead.insurance_type} insurance (${lead.application_type}) ${lead.policy_name}. Let me know a convenient time to talk.`;
+  openWhatsApp(lead.phone, message);
+}
+
+function whatsappRenewal(item) {
+  const message = `Hi ${item.full_name.split(" ")[0]}, I wanted to check in about your ${item.policy.policy_name} policy renewal on ${formatDate(item.policy.renewal_date)}. Let me know a convenient time to talk.`;
+  openWhatsApp(item.phone, message);
 }
 
 async function handleLogin(event) {
@@ -786,6 +954,97 @@ async function updateLeadFollowUp(lead, changes, control) {
   }
 }
 
+async function markLeadContacted(lead, control) {
+  const changes = {
+    last_contacted_at: new Date().toISOString(),
+    ...(lead.stage === "new" ? { stage: "contacted" } : {}),
+  };
+  control.disabled = true;
+  try {
+    const { data, error } = await supabase
+      .from("leads")
+      .update(changes)
+      .eq("id", lead.id)
+      .select("stage, last_contacted_at")
+      .single();
+    if (error) throw error;
+    Object.assign(lead, data);
+    render();
+    announce("Lead marked as contacted.");
+  } catch (error) {
+    reportError("Could not update lead contact date", error);
+  } finally {
+    if (control.isConnected) control.disabled = false;
+  }
+}
+
+async function updateLeadStage(lead, stage, control) {
+  if (stage === "won") {
+    await convertLead(lead, control);
+    return;
+  }
+  if (!leadStages.some(([value]) => value === stage)) {
+    control.value = lead.stage;
+    return;
+  }
+
+  control.disabled = true;
+  try {
+    const changes = {
+      stage,
+      ...(stage === "contacted" ? { last_contacted_at: new Date().toISOString() } : {}),
+      ...(stage === "lost" ? { follow_up_completed: true } : {}),
+    };
+    const { data, error } = await supabase
+      .from("leads")
+      .update(changes)
+      .eq("id", lead.id)
+      .select("stage, last_contacted_at, follow_up_completed")
+      .single();
+    if (error) throw error;
+    Object.assign(lead, data);
+    render();
+    announce(`Lead moved to ${leadStages.find(([value]) => value === stage)[1]}.`);
+  } catch (error) {
+    control.value = lead.stage;
+    reportError("Could not update lead stage", error);
+  } finally {
+    if (control.isConnected) control.disabled = false;
+  }
+}
+
+async function convertLead(lead, control = null) {
+  if (lead.converted_client_id) {
+    if (control?.matches("[data-lead-stage]")) control.value = lead.stage;
+    announce("This lead has already been converted.");
+    return;
+  }
+  const confirmed = window.confirm(
+    `Convert ${lead.full_name} to a client and create a pending policy with no renewal date?`,
+  );
+  if (!confirmed) {
+    if (control?.matches("[data-lead-stage]")) control.value = lead.stage;
+    return;
+  }
+
+  if (control) control.disabled = true;
+  try {
+    const { data: clientId, error } = await supabase.rpc("convert_lead_to_client", {
+      p_lead_id: lead.id,
+    });
+    if (error) throw error;
+    if (!clientId) throw new Error("The lead conversion did not return a client record.");
+    await Promise.all([loadClients(), loadLeads()]);
+    render();
+    announce("Lead converted. A client and pending policy were created.");
+  } catch (error) {
+    if (control?.matches("[data-lead-stage]")) control.value = lead.stage;
+    reportError("Could not convert lead", error);
+  } finally {
+    if (control?.isConnected) control.disabled = false;
+  }
+}
+
 async function deleteLead(lead) {
   if (!window.confirm(`Permanently delete the lead for ${lead.full_name}? This cannot be undone.`)) return;
   try {
@@ -797,6 +1056,152 @@ async function deleteLead(lead) {
   } catch (error) {
     reportError("Could not delete lead", error);
   }
+}
+
+function updatePushStatus(message) {
+  document.querySelector("#push-notification-status").textContent = message;
+}
+
+function applicationServerKeyBytes(value) {
+  const padded = value + "=".repeat((4 - (value.length % 4)) % 4);
+  const base64 = padded.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+}
+
+async function refreshPushNotificationSettings() {
+  const button = document.querySelector("#push-notification-button");
+  button.disabled = false;
+  button.dataset.enabled = "false";
+  button.textContent = "Enable push";
+  pushEndpointForCurrentUser = null;
+
+  if (!import.meta.env.PROD) {
+    button.disabled = true;
+    updatePushStatus("Push reminders are available on the deployed, secure app.");
+    return;
+  }
+  if (!currentUser || !supabase || !("serviceWorker" in navigator) || !("PushManager" in window)
+    || !("Notification" in window) || !window.isSecureContext) {
+    button.disabled = true;
+    updatePushStatus("This browser does not support secure push notifications.");
+    return;
+  }
+  try {
+    const registration = serviceWorkerRegistrationPromise
+      ? await serviceWorkerRegistrationPromise
+      : await navigator.serviceWorker.getRegistration();
+    if (!registration) {
+      button.disabled = true;
+      updatePushStatus("Install or reload the app to prepare phone notifications.");
+      return;
+    }
+
+    const subscription = await registration.pushManager.getSubscription();
+    const { data, error } = await supabase
+      .from("push_subscriptions")
+      .select("endpoint")
+      .eq("user_id", currentUser.id);
+    if (error) throw error;
+    const enabled = Boolean(subscription && (data || []).some((row) => row.endpoint === subscription.endpoint));
+    if (enabled) pushEndpointForCurrentUser = subscription.endpoint;
+    button.dataset.enabled = String(enabled);
+    button.textContent = enabled ? "Turn off this device" : "Enable push";
+
+    if (enabled) {
+      updatePushStatus(Notification.permission === "denied"
+        ? "Notifications are blocked in browser settings. Turn off this device or allow them again."
+        : "Push reminders are enabled on this device. Due items are also shown on your dashboard.");
+    } else if (Notification.permission === "denied") {
+      button.disabled = true;
+      updatePushStatus("Notifications are blocked in browser settings. Allow them for PolicyDairy to enable reminders.");
+    } else if (!vapidPublicKey) {
+      button.disabled = true;
+      updatePushStatus("Push delivery needs the public VAPID key configured by your workspace administrator.");
+    } else {
+      updatePushStatus("Get a push reminder one day before and on the due date.");
+    }
+  } catch (error) {
+    console.error("Could not load push notification settings.", error);
+    button.disabled = true;
+    updatePushStatus("Push setup is not ready. Ask your workspace administrator to apply the notifications migration.");
+  }
+}
+
+async function togglePushNotifications() {
+  const button = document.querySelector("#push-notification-button");
+  if (!currentUser || !supabase) return;
+  button.disabled = true;
+  try {
+    const registration = serviceWorkerRegistrationPromise
+      ? await serviceWorkerRegistrationPromise
+      : await navigator.serviceWorker.ready;
+    if (!registration) throw new Error("The PolicyDairy service worker is not available.");
+    const existingSubscription = await registration.pushManager.getSubscription();
+
+    if (button.dataset.enabled === "true") {
+      if (!existingSubscription || existingSubscription.endpoint !== pushEndpointForCurrentUser) {
+        throw new Error("This device's saved push subscription is not available. Reload the app and try again.");
+      }
+      const { error } = await supabase
+        .from("push_subscriptions")
+        .delete()
+        .eq("endpoint", existingSubscription.endpoint)
+        .eq("user_id", currentUser.id);
+      if (error) throw error;
+      await existingSubscription.unsubscribe();
+      pushEndpointForCurrentUser = null;
+      await refreshPushNotificationSettings();
+      announce("Phone reminders turned off for this device.");
+      return;
+    }
+
+    if (!vapidPublicKey) {
+      throw new Error("Push reminders need the public VAPID key configured by your workspace administrator.");
+    }
+    const permission = Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
+    if (permission !== "granted") {
+      await refreshPushNotificationSettings();
+      updatePushStatus("Notification permission was not granted. You can enable it in browser settings.");
+      return;
+    }
+
+    const subscription = existingSubscription || await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKeyBytes(vapidPublicKey),
+    });
+    const { error } = await supabase.from("push_subscriptions").upsert({
+      endpoint: subscription.endpoint,
+      workspace_id: workspaceId,
+      user_id: currentUser.id,
+      subscription: subscription.toJSON(),
+    }, { onConflict: "endpoint" });
+    if (error) throw error;
+    await refreshPushNotificationSettings();
+    announce("Phone reminders enabled on this device.");
+  } catch (error) {
+    reportError("Could not update phone reminders", error);
+    await refreshPushNotificationSettings();
+  }
+}
+
+async function removeCurrentPushSubscription() {
+  if (!pushEndpointForCurrentUser || !currentUser || !supabase) return;
+  const registration = serviceWorkerRegistrationPromise
+    ? await serviceWorkerRegistrationPromise
+    : await navigator.serviceWorker.getRegistration();
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription || subscription.endpoint !== pushEndpointForCurrentUser) return;
+
+  const { error } = await supabase
+    .from("push_subscriptions")
+    .delete()
+    .eq("endpoint", subscription.endpoint)
+    .eq("user_id", currentUser.id);
+  if (error) throw error;
+  await subscription.unsubscribe();
+  pushEndpointForCurrentUser = null;
 }
 
 function bindEvents() {
@@ -836,13 +1241,21 @@ function bindEvents() {
     button.addEventListener("click", closeLeadModal));
   document.querySelector("#client-search").addEventListener("input", (event) => filterClients(event.target.value));
   document.querySelector("#lead-search").addEventListener("input", (event) => filterLeads(event.target.value));
-  ["#client-insurer-filter", "#client-status-filter", "#client-renewal-filter", "#client-sort-filter"]
+  ["#client-insurer-filter", "#client-source-filter", "#client-status-filter", "#client-renewal-filter", "#client-sort-filter"]
     .forEach((selector) => document.querySelector(selector).addEventListener("change", () =>
       filterClients(document.querySelector("#client-search").value)));
-  ["#lead-insurer-filter", "#lead-follow-up-filter", "#lead-sort-filter"]
+  ["#lead-insurer-filter", "#lead-source-filter", "#lead-stage-filter", "#lead-follow-up-filter", "#lead-sort-filter"]
     .forEach((selector) => document.querySelector(selector).addEventListener("change", () =>
       filterLeads(document.querySelector("#lead-search").value)));
+  ["#renewal-insurer-filter", "#renewal-status-filter", "#renewal-window-filter", "#renewal-sort-filter"]
+    .forEach((selector) => document.querySelector(selector).addEventListener("change", filterRenewals));
   document.addEventListener("change", (event) => {
+    const stageSelect = event.target.closest("[data-lead-stage]");
+    if (stageSelect) {
+      const lead = leads.find((item) => item.id === stageSelect.dataset.leadStage);
+      if (lead) void updateLeadStage(lead, stageSelect.value, stageSelect);
+      return;
+    }
     const dateInput = event.target.closest("[data-follow-up-date]");
     if (!dateInput) return;
     const lead = leads.find((item) => item.id === dateInput.dataset.followUpDate);
@@ -862,6 +1275,7 @@ function bindEvents() {
   document.querySelector("#help-button").addEventListener("click", () =>
     announce("Records are stored in your agency’s Supabase workspace and visible to its authorized members."));
   document.querySelector("#calendar-all-button").addEventListener("click", () => downloadCalendar(allRenewals()));
+  document.querySelector("#push-notification-button").addEventListener("click", () => void togglePushNotifications());
   document.querySelector("#client-form").addEventListener("submit", saveClient);
   document.querySelector("#login-form").addEventListener("submit", handleLogin);
   document.querySelector("#reset-form").addEventListener("submit", handlePasswordReset);
@@ -873,6 +1287,12 @@ function bindEvents() {
     document.querySelector("#forgot-password").hidden = true;
   });
   document.querySelector("#sign-out").addEventListener("click", async () => {
+    try {
+      await removeCurrentPushSubscription();
+    } catch (error) {
+      reportError("Could not turn off phone reminders before signing out", error);
+      return;
+    }
     const { error } = await supabase.auth.signOut();
     if (error) reportError("Could not sign out", error);
   });
@@ -887,29 +1307,62 @@ function bindEvents() {
     if (event.key === "Escape" && !leadModal.hidden) closeLeadModal();
   });
   document.addEventListener("click", (event) => {
-    const leadAction = event.target.closest("[data-edit-lead], [data-email-lead], [data-calendar-lead], [data-delete-lead], [data-toggle-follow-up]");
+    const viewClientAction = event.target.closest("[data-view-client]");
+    if (viewClientAction) {
+      const client = clients.find((item) => item.id === viewClientAction.dataset.viewClient);
+      if (client) {
+        showView("clients");
+        document.querySelector("#client-search").value = client.full_name;
+        filterClients(client.full_name);
+      }
+      return;
+    }
+    const policyCalendarAction = event.target.closest("[data-calendar-policy]");
+    if (policyCalendarAction) {
+      const renewal = allRenewals(true).find((item) => item.policy.id === policyCalendarAction.dataset.calendarPolicy);
+      if (renewal) downloadCalendar([renewal]);
+      return;
+    }
+    const policyWhatsAppAction = event.target.closest("[data-whatsapp-policy]");
+    if (policyWhatsAppAction) {
+      const renewal = allRenewals(true).find((item) => item.policy.id === policyWhatsAppAction.dataset.whatsappPolicy);
+      if (renewal) whatsappRenewal(renewal);
+      return;
+    }
+    const leadAction = event.target.closest("[data-edit-lead], [data-email-lead], [data-calendar-lead], [data-delete-lead], [data-toggle-follow-up], [data-whatsapp-lead], [data-mark-contacted], [data-convert-lead]");
     if (leadAction) {
       const leadId = leadAction.dataset.editLead
         || leadAction.dataset.emailLead
         || leadAction.dataset.calendarLead
         || leadAction.dataset.deleteLead
-        || leadAction.dataset.toggleFollowUp;
+        || leadAction.dataset.toggleFollowUp
+        || leadAction.dataset.whatsappLead
+        || leadAction.dataset.markContacted
+        || leadAction.dataset.convertLead;
       const lead = leads.find((item) => item.id === leadId);
       if (!lead) return;
       if (leadAction.hasAttribute("data-edit-lead")) openLeadModal(lead);
       if (leadAction.hasAttribute("data-email-lead")) emailLead(lead);
       if (leadAction.hasAttribute("data-calendar-lead")) downloadLeadCalendar(lead);
+      if (leadAction.hasAttribute("data-whatsapp-lead")) whatsappLead(lead);
+      if (leadAction.hasAttribute("data-mark-contacted")) void markLeadContacted(lead, leadAction);
+      if (leadAction.hasAttribute("data-convert-lead")) void convertLead(lead, leadAction);
       if (leadAction.hasAttribute("data-delete-lead")) void deleteLead(lead);
       if (leadAction.hasAttribute("data-toggle-follow-up")) {
         void updateLeadFollowUp(lead, { follow_up_completed: !lead.follow_up_completed }, leadAction);
       }
       return;
     }
-    const target = event.target.closest("[data-email], [data-calendar], [data-edit], [data-delete]");
+    const target = event.target.closest("[data-email], [data-calendar], [data-edit], [data-delete], [data-whatsapp-client]");
     if (!target) return;
-    const client = clients.find((item) => item.id === target.dataset.email || item.id === target.dataset.calendar || item.id === target.dataset.edit || item.id === target.dataset.delete);
+    const client = clients.find((item) => item.id === target.dataset.email
+      || item.id === target.dataset.calendar
+      || item.id === target.dataset.edit
+      || item.id === target.dataset.delete
+      || item.id === target.dataset.whatsappClient);
     if (!client) return;
     if (target.hasAttribute("data-email")) emailClient(client);
+    if (target.hasAttribute("data-whatsapp-client")) whatsappClient(client);
     if (target.hasAttribute("data-calendar")) {
       const policy = primaryPolicy(client);
       if (policy) downloadCalendar([{ ...client, policy }]);
@@ -921,8 +1374,11 @@ function bindEvents() {
 
 async function initialize() {
   if (import.meta.env.PROD && "serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/service-worker.js")
-      .catch((error) => console.error("Could not register the app service worker.", error));
+    serviceWorkerRegistrationPromise = navigator.serviceWorker.register("/service-worker.js")
+      .catch((error) => {
+        console.error("Could not register the app service worker.", error);
+        return null;
+      });
   }
   bindEvents();
   if (!supabaseConfigReady || !supabase) {

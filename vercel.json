@@ -2,6 +2,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "crons": [
+    { "path": "/api/send-reminders", "schedule": "30 3 * * *" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
