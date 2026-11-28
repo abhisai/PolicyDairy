@@ -28,6 +28,8 @@ const toast = document.querySelector("#toast");
 let currentUser = null;
 let workspaceId = null;
 let workspaceRole = null;
+let clientModalOpener = null;
+let leadModalOpener = null;
 let toastTimer;
 let installPrompt = null;
 let pushEndpointForCurrentUser = null;
@@ -557,10 +559,12 @@ function filterRenewals() {
   renderRenewalRows(document.querySelector("#all-renewals"), filtered, true);
   document.querySelector("#renewal-result-count").textContent = filtered.length;
   const emptyState = document.querySelector("#no-renewals");
-  emptyState.textContent = allRenewals(true).length
+  const hasFilters = Boolean(insurer || status || dueWindow);
+  emptyState.querySelector("p").textContent = allRenewals(true).length
     ? "No renewals match your filters."
-    : "No policy renewal dates yet.";
+    : "No policy renewal dates yet. Add a renewal date to a policy to see it here.";
   emptyState.hidden = filtered.length > 0;
+  document.querySelector("#clear-renewal-filters").hidden = !hasFilters;
 }
 
 function showView(name) {
@@ -570,10 +574,19 @@ function showView(name) {
     panel.hidden = !active;
     panel.classList.toggle("active", active);
   });
-  document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
+  document.querySelectorAll(".nav-item").forEach((item) => {
+    const active = item.dataset.view === name;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
   const labels = { dashboard: "Overview", clients: "Clients", leads: "Leads", renewals: "Renewals" };
   document.querySelector("#breadcrumb-current").textContent = labels[name];
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({
+    top: 0,
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+  panels[name].querySelector("h1")?.focus();
 }
 
 function openModal(client = null) {
@@ -600,13 +613,24 @@ function openModal(client = null) {
   form.elements.premium.value = policy?.annual_premium ?? "";
   form.elements.renewalDate.value = policy?.renewal_date || "";
   form.dataset.clientId = client?.id || "";
+  clientModalOpener = document.activeElement;
   modal.hidden = false;
   form.elements.name.focus();
 }
 
-function closeModal() {
+function focusAfterDialog(opener) {
+  if (opener?.isConnected) {
+    opener.focus();
+    return;
+  }
+  document.querySelector(".view-panel:not([hidden]) h1")?.focus();
+}
+
+function closeModal(restoreFocus = true) {
   modal.hidden = true;
   document.querySelector("#client-form").reset();
+  if (restoreFocus) focusAfterDialog(clientModalOpener);
+  clientModalOpener = null;
 }
 
 function openLeadModal(lead = null) {
@@ -629,13 +653,16 @@ function openLeadModal(lead = null) {
   form.elements.followUpDate.value = lead?.follow_up_date || "";
   form.elements.notes.value = lead?.notes || "";
   form.elements.dateOfBirth.max = localDateInputValue();
+  leadModalOpener = document.activeElement;
   leadModal.hidden = false;
   form.elements.name.focus();
 }
 
-function closeLeadModal() {
+function closeLeadModal(restoreFocus = true) {
   leadModal.hidden = true;
   document.querySelector("#lead-form").reset();
+  if (restoreFocus) focusAfterDialog(leadModalOpener);
+  leadModalOpener = null;
 }
 
 function escapeCalendarText(value) {
@@ -863,6 +890,7 @@ async function saveClient(event) {
     if (error) throw error;
     closeModal();
     await loadClients();
+    focusAfterDialog(null);
     announce(clientId ? "Client details updated." : "Client added to your workspace.");
   } catch (error) {
     reportError("Could not save client", error);
@@ -924,6 +952,7 @@ async function saveLead(event) {
     closeLeadModal();
     await loadLeads();
     render();
+    focusAfterDialog(null);
     announce(leadId ? "Lead details updated." : "Lead added to your workspace.");
   } catch (error) {
     reportError("Could not save lead", error);
@@ -1241,6 +1270,21 @@ function bindEvents() {
     button.addEventListener("click", closeLeadModal));
   document.querySelector("#client-search").addEventListener("input", (event) => filterClients(event.target.value));
   document.querySelector("#lead-search").addEventListener("input", (event) => filterLeads(event.target.value));
+  document.querySelector("#clear-client-filters").addEventListener("click", () => {
+    document.querySelector("#client-search").value = "";
+    ["#client-insurer-filter", "#client-source-filter", "#client-status-filter", "#client-renewal-filter"]
+      .forEach((selector) => { document.querySelector(selector).value = ""; });
+    document.querySelector("#client-sort-filter").value = "name";
+    filterClients("");
+    document.querySelector("#client-search").focus();
+  });
+  document.querySelector("#clear-renewal-filters").addEventListener("click", () => {
+    ["#renewal-insurer-filter", "#renewal-status-filter", "#renewal-window-filter"]
+      .forEach((selector) => { document.querySelector(selector).value = ""; });
+    document.querySelector("#renewal-sort-filter").value = "date-asc";
+    filterRenewals();
+    document.querySelector("#renewal-insurer-filter").focus();
+  });
   ["#client-insurer-filter", "#client-source-filter", "#client-status-filter", "#client-renewal-filter", "#client-sort-filter"]
     .forEach((selector) => document.querySelector(selector).addEventListener("change", () =>
       filterClients(document.querySelector("#client-search").value)));
@@ -1305,6 +1349,25 @@ function bindEvents() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !modal.hidden) closeModal();
     if (event.key === "Escape" && !leadModal.hidden) closeLeadModal();
+    const openDialog = !modal.hidden ? modal : !leadModal.hidden ? leadModal : null;
+    if (event.key !== "Tab" || !openDialog) return;
+    const focusable = [...openDialog.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )].filter((element) => element.getClientRects().length > 0);
+    if (!focusable.length) {
+      event.preventDefault();
+      openDialog.querySelector('[role="dialog"]')?.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !openDialog.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !openDialog.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
   });
   document.addEventListener("click", (event) => {
     const viewClientAction = event.target.closest("[data-view-client]");

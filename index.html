@@ -61,6 +61,7 @@
       <p class="auth-legal">Keep client information private. Sign out when you’re done.</p>
     </main>
     <div class="app-shell" id="app-shell" hidden>
+      <a class="skip-link" href="#main-content">Skip to main content</a>
       <aside class="sidebar" aria-label="Main navigation">
         <a class="brand" href="#" aria-label="PolicyDairy home">
           <span class="brand-mark" aria-hidden="true">
@@ -73,8 +74,8 @@
         </a>
 
         <div class="workspace-label">WORKSPACE</div>
-        <nav class="nav-list">
-          <button class="nav-item active" type="button" data-view="dashboard">
+        <nav class="nav-list" aria-label="Workspace sections">
+          <button class="nav-item active" type="button" data-view="dashboard" aria-current="page">
             <span class="nav-icon" aria-hidden="true">⌂</span>
             <span>Overview</span>
           </button>
@@ -113,7 +114,7 @@
         </div>
       </aside>
 
-      <main class="main-content">
+      <main class="main-content" id="main-content" tabindex="-1">
         <header class="topbar">
           <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumb-current">Overview</strong></div>
           <div class="topbar-actions">
@@ -137,7 +138,7 @@
           <div class="page-heading">
             <div>
               <p class="eyebrow" id="today-label">YOUR WORKSPACE</p>
-              <h1 id="page-title">Good morning, Alex <span class="wave" aria-hidden="true">✦</span></h1>
+              <h1 id="page-title" tabindex="-1">Good morning, Alex <span class="wave" aria-hidden="true">✦</span></h1>
               <p class="page-subtitle">Here’s what’s happening with your clients today.</p>
             </div>
             <button class="button button-primary" type="button" data-open-client>
@@ -252,18 +253,18 @@
           <div class="page-heading">
             <div>
               <p class="eyebrow">YOUR RELATIONSHIPS</p>
-              <h1 id="clients-title">Clients</h1>
+              <h1 id="clients-title" tabindex="-1">Clients</h1>
               <p class="page-subtitle">Keep client and policy details together.</p>
             </div>
             <button class="button button-primary" type="button" data-open-client><span class="button-plus" aria-hidden="true">+</span> Add a client</button>
           </div>
           <section class="card full-list-card">
             <div class="list-toolbar">
-              <div><h2>All clients <span class="result-count" id="client-result-count">0</span></h2><p>Shared agency records</p></div>
+              <div><h2>All clients <span class="result-count" id="client-result-count" aria-live="polite" aria-atomic="true">0</span></h2><p>Shared agency records</p></div>
               <div class="list-filters">
                 <label class="search-box">
                   <span aria-hidden="true">⌕</span>
-                  <input id="client-search" type="search" placeholder="Search clients..." autocomplete="off" />
+                  <input id="client-search" type="search" aria-label="Search clients" placeholder="Search clients..." autocomplete="off" />
                 </label>
                 <label class="filter-field">Insurer
                   <select class="filter-select" id="client-insurer-filter">
@@ -299,8 +300,15 @@
                 <tbody id="all-clients"></tbody>
               </table>
             </div>
-            <p class="empty-state" id="no-clients" hidden>No clients yet. Add a client to get started.</p>
-            <p class="empty-state" id="no-search-results" hidden>No clients match your search and filters.</p>
+            <div class="empty-state lead-empty-state" id="no-clients" hidden>
+              <strong>No clients yet</strong>
+              <p>Add your first client to keep their contact and policy details together.</p>
+              <button class="button button-primary" type="button" data-open-client>Add your first client</button>
+            </div>
+            <div class="empty-state lead-empty-state" id="no-search-results" hidden>
+              <p>No clients match your search and filters.</p>
+              <button class="button button-secondary" id="clear-client-filters" type="button">Clear search and filters</button>
+            </div>
           </section>
         </section>
 
@@ -308,18 +316,18 @@
           <div class="page-heading">
             <div>
               <p class="eyebrow">GROW YOUR CLIENT BOOK</p>
-              <h1 id="leads-title">Leads</h1>
+              <h1 id="leads-title" tabindex="-1">Leads</h1>
               <p class="page-subtitle">Keep prospect details and follow-ups in one place.</p>
             </div>
             <button class="button button-primary" type="button" data-open-lead><span class="button-plus" aria-hidden="true">+</span> Add a lead</button>
           </div>
           <section class="card full-list-card">
             <div class="list-toolbar">
-              <div><h2>All leads <span class="result-count" id="lead-result-count">0</span></h2><p>Shared agency records</p></div>
+              <div><h2>All leads <span class="result-count" id="lead-result-count" aria-live="polite" aria-atomic="true">0</span></h2><p>Shared agency records</p></div>
               <div class="list-filters">
                 <label class="search-box">
                   <span aria-hidden="true">⌕</span>
-                  <input id="lead-search" type="search" placeholder="Search leads..." autocomplete="off" />
+                  <input id="lead-search" type="search" aria-label="Search leads" placeholder="Search leads..." autocomplete="off" />
                 </label>
                 <label class="filter-field">Insurer
                   <select class="filter-select" id="lead-insurer-filter">
@@ -368,7 +376,7 @@
           <div class="page-heading">
             <div>
               <p class="eyebrow">STAY A STEP AHEAD</p>
-              <h1 id="renewals-title">Renewals</h1>
+              <h1 id="renewals-title" tabindex="-1">Renewals</h1>
               <p class="page-subtitle">Upcoming policy dates and helpful follow-ups.</p>
             </div>
             <button class="button button-secondary" id="calendar-all-button" type="button"><span aria-hidden="true">＋</span> Add reminders to calendar</button>
@@ -401,14 +409,17 @@
               </div>
             </div>
             <div class="renewal-full-list" id="all-renewals"></div>
-            <p class="empty-state" id="no-renewals" hidden>No upcoming renewals.</p>
+            <div class="empty-state lead-empty-state" id="no-renewals" hidden>
+              <p>No upcoming renewals.</p>
+              <button class="button button-secondary" id="clear-renewal-filters" type="button" hidden>Clear renewal filters</button>
+            </div>
           </section>
         </section>
       </main>
     </div>
 
     <div class="modal-backdrop" id="client-modal" hidden>
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="client-modal-description" tabindex="-1">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">CLIENT RECORD</p>
@@ -416,7 +427,7 @@
           </div>
           <button class="icon-button modal-close" type="button" data-close-modal aria-label="Close dialog">×</button>
         </div>
-        <p class="modal-notice">Client details are shared with authorized members of your agency workspace.</p>
+        <p class="modal-notice" id="client-modal-description">Client details are shared with authorized members of your agency workspace.</p>
         <form id="client-form">
           <fieldset class="form-section">
             <legend>Contact details</legend>
@@ -473,7 +484,7 @@
     </div>
 
     <div class="modal-backdrop" id="lead-modal" hidden>
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="lead-modal-title">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="lead-modal-title" aria-describedby="lead-modal-description" tabindex="-1">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">LEAD RECORD</p>
@@ -481,7 +492,7 @@
           </div>
           <button class="icon-button lead-modal-close" type="button" data-close-lead-modal aria-label="Close dialog">×</button>
         </div>
-        <p class="modal-notice">Lead details are shared with authorized members of your agency workspace.</p>
+        <p class="modal-notice" id="lead-modal-description">Lead details are shared with authorized members of your agency workspace.</p>
         <form id="lead-form">
           <fieldset class="form-section">
             <legend>Contact details</legend>
