@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f6f7fb" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/policydairy.svg" type="image/svg+xml" />
     <meta
       name="description"
       content="A private workspace for managing insurance clients, policies, and renewals."
@@ -51,6 +55,7 @@
           <button class="auth-submit" type="submit">Update password <span aria-hidden="true">→</span></button>
         </form>
         <button class="auth-link" id="forgot-password" type="button">Forgot password?</button>
+        <button class="button button-secondary auth-install-button" type="button" data-install-app hidden>Install app</button>
         <p class="auth-footnote">Access is invite-only. Ask your workspace owner to invite you.</p>
       </section>
       <p class="auth-legal">Keep client information private. Sign out when you’re done.</p>
@@ -113,6 +118,7 @@
           <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumb-current">Overview</strong></div>
           <div class="topbar-actions">
             <span class="demo-pill"><span class="demo-dot"></span> SECURE WORKSPACE</span>
+            <button class="button button-secondary install-button" type="button" data-install-app hidden>Install app</button>
             <button class="icon-button" id="help-button" type="button" aria-label="About your data" title="About your data">
               <span aria-hidden="true">?</span>
             </button>
@@ -224,7 +230,7 @@
               <button class="text-button" type="button" data-view-link="clients">All clients <span aria-hidden="true">→</span></button>
             </div>
             <div class="table-wrap">
-              <table>
+              <table class="record-table">
                 <thead>
                   <tr><th>CLIENT</th><th>SOURCE</th><th>POLICY</th><th>STATUS</th><th>NEXT RENEWAL</th><th></th></tr>
                 </thead>
@@ -247,20 +253,44 @@
           <section class="card full-list-card">
             <div class="list-toolbar">
               <div><h2>All clients <span class="result-count" id="client-result-count">0</span></h2><p>Shared agency records</p></div>
-              <label class="search-box">
-                <span aria-hidden="true">⌕</span>
-                <input id="client-search" type="search" placeholder="Search clients..." autocomplete="off" />
-              </label>
+              <div class="list-filters">
+                <label class="search-box">
+                  <span aria-hidden="true">⌕</span>
+                  <input id="client-search" type="search" placeholder="Search clients..." autocomplete="off" />
+                </label>
+                <label class="filter-field">Insurer
+                  <select class="filter-select" id="client-insurer-filter">
+                    <option value="">All insurers</option>
+                    <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
+                  </select>
+                </label>
+                <label class="filter-field">Policy status
+                  <select class="filter-select" id="client-status-filter">
+                    <option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="inactive">Inactive</option><option value="none">No policy</option>
+                  </select>
+                </label>
+                <label class="filter-field">Renewal
+                  <select class="filter-select" id="client-renewal-filter">
+                    <option value="">Any date</option><option value="next30">Next 30 days</option><option value="overdue">Overdue</option><option value="no-date">No date</option>
+                  </select>
+                </label>
+                <label class="filter-field">Sort
+                  <select class="filter-select" id="client-sort-filter">
+                    <option value="name">Name A–Z</option><option value="renewal-asc">Renewal soonest</option><option value="renewal-desc">Renewal latest</option>
+                  </select>
+                </label>
+              </div>
             </div>
             <div class="table-wrap">
-              <table>
+              <table class="record-table">
                 <thead>
                   <tr><th>CLIENT</th><th>CONTACT</th><th>SOURCE</th><th>POLICY</th><th>STATUS</th><th>NEXT RENEWAL</th><th></th></tr>
                 </thead>
                 <tbody id="all-clients"></tbody>
               </table>
             </div>
-            <p class="empty-state" id="no-search-results" hidden>No clients match your search.</p>
+            <p class="empty-state" id="no-clients" hidden>No clients yet. Add a client to get started.</p>
+            <p class="empty-state" id="no-search-results" hidden>No clients match your search and filters.</p>
           </section>
         </section>
 
@@ -276,13 +306,31 @@
           <section class="card full-list-card">
             <div class="list-toolbar">
               <div><h2>All leads <span class="result-count" id="lead-result-count">0</span></h2><p>Shared agency records</p></div>
-              <label class="search-box">
-                <span aria-hidden="true">⌕</span>
-                <input id="lead-search" type="search" placeholder="Search leads..." autocomplete="off" />
-              </label>
+              <div class="list-filters">
+                <label class="search-box">
+                  <span aria-hidden="true">⌕</span>
+                  <input id="lead-search" type="search" placeholder="Search leads..." autocomplete="off" />
+                </label>
+                <label class="filter-field">Insurer
+                  <select class="filter-select" id="lead-insurer-filter">
+                    <option value="">All insurers</option>
+                    <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
+                  </select>
+                </label>
+                <label class="filter-field">Follow-up
+                  <select class="filter-select" id="lead-follow-up-filter">
+                    <option value="">All follow-ups</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="upcoming">Upcoming</option><option value="no-date">No date</option><option value="completed">Completed</option>
+                  </select>
+                </label>
+                <label class="filter-field">Sort
+                  <select class="filter-select" id="lead-sort-filter">
+                    <option value="follow-up-asc">Follow-up soonest</option><option value="name">Name A–Z</option><option value="follow-up-desc">Follow-up latest</option>
+                  </select>
+                </label>
+              </div>
             </div>
             <div class="table-wrap">
-              <table>
+              <table class="record-table">
                 <thead>
                   <tr><th>LEAD</th><th>CONTACT</th><th>SOURCE</th><th>AGE / DOB</th><th>INSURANCE / POLICY</th><th>APPLICATION</th><th>FOLLOW-UP</th><th></th></tr>
                 </thead>
@@ -290,7 +338,7 @@
               </table>
             </div>
             <p class="empty-state" id="no-leads" hidden>No leads yet. Add a lead to get started.</p>
-            <p class="empty-state" id="no-lead-search-results" hidden>No leads match your search.</p>
+            <p class="empty-state" id="no-lead-search-results" hidden>No leads match your search and filters.</p>
           </section>
         </section>
 
@@ -326,39 +374,52 @@
         </div>
         <p class="modal-notice">Client details are shared with authorized members of your agency workspace.</p>
         <form id="client-form">
-          <div class="form-grid">
-            <label class="field field-wide">Client name <span>*</span><input name="name" required maxlength="80" placeholder="e.g. Taylor Morgan" /></label>
-            <label class="field">Email address<input name="email" type="email" maxlength="120" placeholder="taylor@example.com" /></label>
-            <label class="field">Phone number<input name="phone" type="tel" maxlength="30" placeholder="+1 (555) 000-0000" /></label>
-            <label class="field field-wide">Source<input name="source" maxlength="160" placeholder="e.g. Referral, website, walk-in" /></label>
-            <label class="field">Policy type
-              <select name="policyType">
-                <option>Life insurance</option><option>Health insurance</option><option>Auto insurance</option><option>Home insurance</option><option>Business insurance</option><option>Other</option>
-              </select>
-            </label>
-            <label class="field">Insurer <span>*</span>
-              <select name="insurer" required>
-                <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
-              </select>
-            </label>
-            <label class="field field-wide">Policy name <span>*</span><input name="policyName" required maxlength="160" placeholder="e.g. Health Guard" /></label>
-            <label class="field">Type
-              <select name="applicationType" required>
-                <option value="New">New</option><option value="Port">Port</option>
-              </select>
-            </label>
-            <label class="field">Policy reference<input name="policyNumber" maxlength="40" placeholder="e.g. DEMO-1042" /></label>
-            <label class="field">Applied date<input name="appliedDate" type="date" /></label>
-            <label class="field">Inception date<input name="inceptionDate" type="date" /></label>
-            <label class="field">Policy status
-              <select name="policyStatus">
-                <option value="active">Active</option><option value="pending">Pending</option><option value="expired">Expired</option><option value="cancelled">Cancelled</option>
-              </select>
-            </label>
-            <label class="field">Annual premium<input name="premium" type="number" min="0" max="100000000" step="0.01" placeholder="Optional" /></label>
-            <label class="field field-wide">Next renewal date<input name="renewalDate" type="date" /></label>
-            <label class="field field-wide">Notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Optional notes"></textarea></label>
-          </div>
+          <fieldset class="form-section">
+            <legend>Contact details</legend>
+            <div class="form-section-grid">
+              <label class="field field-wide">Client name <span>*</span><input name="name" required maxlength="80" autocomplete="name" placeholder="e.g. Taylor Morgan" /></label>
+              <label class="field">Email address<input name="email" type="email" maxlength="120" autocomplete="email" placeholder="taylor@example.com" /></label>
+              <label class="field">Phone number<input name="phone" type="tel" maxlength="30" autocomplete="tel" placeholder="+1 (555) 000-0000" /></label>
+              <label class="field field-wide">Source<input name="source" maxlength="160" placeholder="e.g. Referral, website, walk-in" /></label>
+            </div>
+          </fieldset>
+          <fieldset class="form-section">
+            <legend>Policy details</legend>
+            <div class="form-section-grid">
+              <label class="field">Policy type
+                <select name="policyType">
+                  <option>Life insurance</option><option>Health insurance</option><option>Auto insurance</option><option>Home insurance</option><option>Business insurance</option><option>Other</option>
+                </select>
+              </label>
+              <label class="field">Insurer <span>*</span>
+                <select name="insurer" required>
+                  <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
+                </select>
+              </label>
+              <label class="field field-wide">Policy name <span>*</span><input name="policyName" required maxlength="160" placeholder="e.g. Health Guard" /></label>
+              <label class="field">Type
+                <select name="applicationType" required>
+                  <option value="New">New</option><option value="Port">Port</option>
+                </select>
+              </label>
+              <label class="field">Policy reference<input name="policyNumber" maxlength="40" placeholder="e.g. DEMO-1042" /></label>
+              <label class="field">Applied date<input name="appliedDate" type="date" /></label>
+              <label class="field">Inception date<input name="inceptionDate" type="date" /></label>
+              <label class="field">Policy status
+                <select name="policyStatus">
+                  <option value="active">Active</option><option value="pending">Pending</option><option value="expired">Expired</option><option value="cancelled">Cancelled</option>
+                </select>
+              </label>
+              <label class="field">Annual premium<input name="premium" type="number" min="0" max="100000000" step="0.01" placeholder="Optional" /></label>
+              <label class="field field-wide">Next renewal date<input name="renewalDate" type="date" /></label>
+            </div>
+          </fieldset>
+          <fieldset class="form-section">
+            <legend>Notes</legend>
+            <div class="form-section-grid">
+              <label class="field field-wide">Notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Optional notes"></textarea></label>
+            </div>
+          </fieldset>
           <div class="modal-actions">
             <button class="button button-secondary" type="button" data-close-modal>Cancel</button>
             <button class="button button-primary" type="submit">Save client</button>
@@ -378,32 +439,45 @@
         </div>
         <p class="modal-notice">Lead details are shared with authorized members of your agency workspace.</p>
         <form id="lead-form">
-          <div class="form-grid">
-            <label class="field field-wide">Lead name <span>*</span><input name="name" required maxlength="160" autocomplete="name" placeholder="e.g. Taylor Morgan" /></label>
-            <label class="field">Email address<input name="email" type="email" maxlength="254" autocomplete="email" placeholder="taylor@example.com" /></label>
-            <label class="field">Phone number<input name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+91 00000 00000" /></label>
-            <label class="field field-wide">Source<input name="source" maxlength="160" placeholder="e.g. Referral, website, walk-in" /></label>
-            <label class="field">Date of birth<input name="dateOfBirth" type="date" /></label>
-            <label class="field">Age<input name="age" type="text" readonly placeholder="Calculated from DOB" /></label>
-            <label class="field">Insurer <span>*</span>
-              <select name="insurer" required>
-                <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
-              </select>
-            </label>
-            <label class="field">Insurance type <span>*</span>
-              <select name="insuranceType" required>
-                <option value="Health">Health insurance</option><option value="Term">Term insurance</option><option value="Travel">Travel insurance</option><option value="Other">Other</option>
-              </select>
-            </label>
-            <label class="field">Application type <span>*</span>
-              <select name="applicationType" required>
-                <option value="New">New</option><option value="Port">Port</option>
-              </select>
-            </label>
-            <label class="field">Policy <span>*</span><input name="policyName" required maxlength="160" placeholder="e.g. Health insurance" /></label>
-            <label class="field field-wide">Follow-up date<input name="followUpDate" type="date" /></label>
-            <label class="field field-wide">Notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Optional notes"></textarea></label>
-          </div>
+          <fieldset class="form-section">
+            <legend>Contact details</legend>
+            <div class="form-section-grid">
+              <label class="field field-wide">Lead name <span>*</span><input name="name" required maxlength="160" autocomplete="name" placeholder="e.g. Taylor Morgan" /></label>
+              <label class="field">Email address<input name="email" type="email" maxlength="254" autocomplete="email" placeholder="taylor@example.com" /></label>
+              <label class="field">Phone number<input name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="+91 00000 00000" /></label>
+              <label class="field field-wide">Source<input name="source" maxlength="160" placeholder="e.g. Referral, website, walk-in" /></label>
+            </div>
+          </fieldset>
+          <fieldset class="form-section">
+            <legend>Lead details</legend>
+            <div class="form-section-grid">
+              <label class="field">Date of birth<input name="dateOfBirth" type="date" /></label>
+              <label class="field">Age<input name="age" type="text" readonly placeholder="Calculated from DOB" /></label>
+              <label class="field">Insurer <span>*</span>
+                <select name="insurer" required>
+                  <option>HDFC ERGO</option><option>ICICI Lombard</option><option>STAR</option><option>Aditya Birla</option><option>Care</option><option>Tata AIG</option><option>Tata AIA</option><option>Axis Maxlife</option><option>Niva Bupa</option><option>Others</option>
+                </select>
+              </label>
+              <label class="field">Insurance type <span>*</span>
+                <select name="insuranceType" required>
+                  <option value="Health">Health insurance</option><option value="Term">Term insurance</option><option value="Travel">Travel insurance</option><option value="Other">Other</option>
+                </select>
+              </label>
+              <label class="field">Application type <span>*</span>
+                <select name="applicationType" required>
+                  <option value="New">New</option><option value="Port">Port</option>
+                </select>
+              </label>
+              <label class="field">Policy <span>*</span><input name="policyName" required maxlength="160" placeholder="e.g. Health insurance" /></label>
+              <label class="field field-wide">Follow-up date<input name="followUpDate" type="date" /></label>
+            </div>
+          </fieldset>
+          <fieldset class="form-section">
+            <legend>Notes</legend>
+            <div class="form-section-grid">
+              <label class="field field-wide">Notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Optional notes"></textarea></label>
+            </div>
+          </fieldset>
           <div class="modal-actions">
             <button class="button button-secondary" type="button" data-close-lead-modal>Cancel</button>
             <button class="button button-primary" type="submit">Save lead</button>

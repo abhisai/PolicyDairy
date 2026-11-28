@@ -17,6 +17,7 @@ PolicyDairy is a Vercel-hosted client and policy workspace backed by Supabase Au
    - `supabase/migrations/202611010006_client_lead_source.sql`
    - `supabase/migrations/202611010007_policy_write_privileges.sql`
    - `supabase/migrations/202611010008_add_niva_bupa_insurer.sql`
+   - `supabase/migrations/202611280001_lead_follow_up_completion.sql`
 6. Create the first user from Supabase Authentication, then add that user as the workspace owner by running the SQL below with their Auth user UUID:
 
    ```sql
@@ -33,7 +34,7 @@ PolicyDairy is a Vercel-hosted client and policy workspace backed by Supabase Au
 
 The local `.env.local` is ignored by Git and must never be committed. Set the same two variables in Vercel's project environment-variable settings before deploying.
 
-The migrations create a single `agency` workspace with RLS enabled on all application tables, and add insurer, policy name, application type, applied date, inception date, and optional source fields for clients and leads. Leads record insurance type (Health, Term, Travel, or Other) separately from application type (New or Port). Lead age is calculated from date of birth and is not stored separately. Lead records, including date of birth, are visible to authorized members of the agency workspace. Existing policies are backfilled with insurer `Others`, policy name `Not specified`, and type `New`; existing leads are backfilled with insurance type `Other` and application type `New`. Edit those values as needed. Adding an invited user to the Auth project alone does **not** grant workspace access; the user must also have a `workspace_members` row.
+The migrations create a single `agency` workspace with RLS enabled on all application tables, and add insurer, policy name, application type, applied date, inception date, and optional source fields for clients and leads. Leads record insurance type (Health, Term, Travel, or Other) separately from application type (New or Port), and can be marked as completed for follow-up. Lead age is calculated from date of birth and is not stored separately. Lead records, including date of birth, are visible to authorized members of the agency workspace. Existing policies are backfilled with insurer `Others`, policy name `Not specified`, and type `New`; existing leads are backfilled with insurance type `Other` and application type `New`. Edit those values as needed. Adding an invited user to the Auth project alone does **not** grant workspace access; the user must also have a `workspace_members` row.
 
 ## Vercel deployment
 
@@ -45,6 +46,14 @@ Import the Git repository into Vercel and set these Production environment varia
 Deploy with the default Vite build settings (`npm run build`, output directory `dist`). The security headers in `vercel.json` allow the Supabase project URL currently configured for this app. If you use another Supabase project, update the `connect-src` domains in the Content-Security-Policy header to match it.
 
 After deployment, set the exact production URL in Supabase Auth's site URL and redirect allowlist. Test sign-in, invited-user isolation, password recovery, client/policy creation and edits, and owner-only deletion using separate accounts before entering real records.
+
+## Install on Android
+
+PolicyDairy is an installable progressive web app (PWA). Deploy it over HTTPS, then open its production URL in Chrome on Android and choose **Install app** when prompted, or use Chrome's menu and select **Install app** / **Add to Home screen**. The app can also be installed from its top bar when the browser offers installation.
+
+The service worker caches only the app shell and static app files so the installed interface can open without a connection. Sign-in and all client, lead, and policy data still require an internet connection; private Supabase responses are never cached for offline use. The mobile navigation is fixed at the bottom of the screen for easier one-handed access.
+
+Client and lead lists include search, filters, and sorting. On narrow screens, records display as cards. Lead follow-ups can be rescheduled directly from the list or marked complete. Draft records are not saved to browser storage, to avoid retaining sensitive client information on the device.
 
 ## Email and calendar
 

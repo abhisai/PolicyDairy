@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "PolicyDairy — Insurance workspace",
+  "short_name": "PolicyDairy",
+  "description": "A private workspace for managing insurance clients, policies, and renewals.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#f6f7fb",
+  "icons": [
+    {
+      "src": "/icons/policydairy.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

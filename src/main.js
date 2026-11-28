@@ -19,6 +19,7 @@ let currentUser = null;
 let workspaceId = null;
 let workspaceRole = null;
 let toastTimer;
+let installPrompt = null;
 
 function dateValue(value) {
   if (!value) return null;
@@ -166,7 +167,7 @@ async function loadClients() {
 async function loadLeads() {
   const { data, error } = await supabase
     .from("leads")
-    .select("id, full_name, email, phone, source, date_of_birth, insurer, insurance_type, application_type, policy_name, notes, follow_up_date, created_at, updated_at")
+    .select("id, full_name, email, phone, source, date_of_birth, insurer, insurance_type, application_type, policy_name, notes, follow_up_date, follow_up_completed, created_at, updated_at")
     .order("follow_up_date", { ascending: true, nullsFirst: false })
     .order("full_name", { ascending: true });
   if (error) throw error;
@@ -232,17 +233,22 @@ function rowActions(client) {
 function renderClientRows(target, items, includeContact = false) {
   target.innerHTML = items.map((client) => {
     const policy = primaryPolicy(client);
-    const nextRenewal = getPolicies(client).map((item) => item.renewal_date).filter(Boolean).sort()[0];
+    const nextRenewal = clientNextRenewal(client);
     return `<tr>
-      <td>${renderClientIdentity(client)}</td>
-      ${includeContact ? `<td>${safeText(client.phone || "—")}</td>` : ""}
-      <td>${safeText(client.source || "—")}</td>
-      <td>${policyMarkup(client)}</td>
-      <td>${statusMarkup(client)}</td>
-      <td>${formatDate(nextRenewal)}</td>
-      <td>${rowActions(client)}</td>
+      <td data-label="Client">${renderClientIdentity(client)}</td>
+      ${includeContact ? `<td data-label="Contact">${safeText(client.phone || "—")}</td>` : ""}
+      <td data-label="Source">${safeText(client.source || "—")}</td>
+      <td data-label="Policy">${policyMarkup(client)}</td>
+      <td data-label="Status">${statusMarkup(client)}</td>
+      <td data-label="Next renewal">${formatDate(nextRenewal)}</td>
+      <td data-label="Actions">${rowActions(client)}</td>
     </tr>`;
   }).join("");
+}
+
+function clientNextRenewal(client) {
+  const dates = getPolicies(client).map((policy) => policy.renewal_date).filter(Boolean).sort();
+  return dates.find((date) => daysUntil(date) >= 0) || dates[0] || null;
 }
 
 function renewalRowMarkup(item, full = false) {
@@ -253,6 +259,7 @@ function renewalRowMarkup(item, full = false) {
   const remaining = daysUntil(policy.renewal_date);
   const timing = remaining === 0 ? "Today" : remaining === 1 ? "Tomorrow" : `${remaining} days`;
   if (!full) {
+    if (lead.follow_up_completed) return "";
     return `<div class="renewal-row">
       <span class="date-tile"><strong>${day}</strong><span>${month}</span></span>
       <span class="renewal-copy"><strong>${safeText(item.full_name)}</strong><span>${safeText(policy.policy_name)} · ${safeText(policy.insurer)}</span></span>
@@ -303,18 +310,23 @@ function followUpLabel(value) {
 function renderLeadRows(target, items) {
   target.innerHTML = items.map((lead) => {
     const age = ageFromDateOfBirth(lead.date_of_birth);
+    const followUpDays = daysUntil(lead.follow_up_date);
+    const isOverdue = !lead.follow_up_completed && followUpDays !== null && followUpDays < 0;
+    const followUpText = lead.follow_up_completed ? "Completed" : followUpLabel(lead.follow_up_date);
     return `<tr>
-      <td><span class="client-person"><span class="client-avatar lavender">${safeText(initialsFor(lead.full_name))}</span><span class="client-name">${safeText(lead.full_name)}</span></span></td>
-      <td>${safeText(lead.phone || "—")}${lead.email ? `<span class="client-sub">${safeText(lead.email)}</span>` : ""}</td>
-      <td>${safeText(lead.source || "—")}</td>
-      <td>${age === "" ? "—" : safeText(age)}<span class="client-sub">${formatDate(lead.date_of_birth, { month: "short", day: "numeric", year: "numeric" })}</span></td>
-      <td><span class="policy-name">${safeText(lead.insurer)}</span><span class="policy-ref">${safeText(lead.insurance_type)} insurance · ${safeText(lead.policy_name)}</span></td>
-      <td>${safeText(lead.application_type)}</td>
-      <td><span class="${daysUntil(lead.follow_up_date) !== null && daysUntil(lead.follow_up_date) < 0 ? "lead-overdue" : ""}">${followUpLabel(lead.follow_up_date)}</span></td>
-      <td><span class="row-actions">
+      <td data-label="Lead"><span class="client-person"><span class="client-avatar lavender">${safeText(initialsFor(lead.full_name))}</span><span class="client-name">${safeText(lead.full_name)}</span></span></td>
+      <td data-label="Contact">${safeText(lead.phone || "—")}${lead.email ? `<span class="client-sub">${safeText(lead.email)}</span>` : ""}</td>
+      <td data-label="Source">${safeText(lead.source || "—")}</td>
+      <td data-label="Age / DOB">${age === "" ? "—" : safeText(age)}<span class="client-sub">${formatDate(lead.date_of_birth, { month: "short", day: "numeric", year: "numeric" })}</span></td>
+      <td data-label="Insurance / policy"><span class="policy-name">${safeText(lead.insurer)}</span><span class="policy-ref">${safeText(lead.insurance_type)} insurance · ${safeText(lead.policy_name)}</span></td>
+      <td data-label="Application">${safeText(lead.application_type)}</td>
+      <td data-label="Follow-up"><span class="${isOverdue ? "lead-overdue" : lead.follow_up_completed ? "follow-up-completed" : ""}">${safeText(followUpText)}</span></td>
+      <td data-label="Actions"><span class="row-actions">
         <button class="row-action" type="button" data-edit-lead="${safeText(lead.id)}">Edit</button>
         ${lead.email ? `<button class="row-action" type="button" data-email-lead="${safeText(lead.id)}">Email</button>` : ""}
         ${lead.follow_up_date ? `<button class="row-action" type="button" data-calendar-lead="${safeText(lead.id)}">Calendar</button>` : ""}
+        <button class="row-action follow-up-toggle" type="button" data-toggle-follow-up="${safeText(lead.id)}">${lead.follow_up_completed ? "Reopen" : "Done"}</button>
+        <label class="inline-date-field"><span class="visually-hidden">Set follow-up date for ${safeText(lead.full_name)}</span><input type="date" data-follow-up-date="${safeText(lead.id)}" value="${safeText(lead.follow_up_date || "")}" aria-label="Set follow-up date for ${safeText(lead.full_name)}" /></label>
         ${workspaceRole === "owner" ? `<button class="row-action delete-action" type="button" data-delete-lead="${safeText(lead.id)}">Delete</button>` : ""}
       </span></td>
     </tr>`;
@@ -326,7 +338,7 @@ function render() {
   const next30 = renewals.filter((item) => daysUntil(item.policy.renewal_date) <= 30);
   const leadFollowUps = leads.filter((lead) => {
     const days = daysUntil(lead.follow_up_date);
-    return days !== null && days <= 30;
+    return !lead.follow_up_completed && days !== null && days <= 30;
   });
   const dashboardLeadFollowUps = leadFollowUps.slice(0, 4);
   const activePolicies = clients.reduce((sum, client) =>
@@ -354,25 +366,69 @@ function render() {
 
 function filterClients(query) {
   const normalized = query.trim().toLowerCase();
+  const insurer = document.querySelector("#client-insurer-filter").value;
+  const status = document.querySelector("#client-status-filter").value;
+  const renewalFilter = document.querySelector("#client-renewal-filter").value;
   const filtered = clients.filter((client) => {
     const policyText = getPolicies(client).map((policy) =>
       `${policy.policy_type} ${policy.insurer} ${policy.policy_name} ${policy.application_type} ${policy.policy_reference || ""}`).join(" ");
-    return [client.full_name, client.email, client.phone, client.source, client.notes, policyText]
+    const matchesSearch = [client.full_name, client.email, client.phone, client.source, client.notes, policyText]
       .some((value) => String(value || "").toLowerCase().includes(normalized));
+    const policies = getPolicies(client);
+    const matchesInsurer = !insurer || policies.some((policy) => policy.insurer === insurer);
+    const clientStatus = policies.some((policy) => policy.status === "active") ? "active"
+      : policies.some((policy) => policy.status === "pending") ? "pending"
+        : policies.length ? "inactive" : "none";
+    const matchesStatus = !status || status === clientStatus;
+    const renewalDates = policies.map((policy) => policy.renewal_date).filter(Boolean);
+    const matchesRenewal = !renewalFilter
+      || (renewalFilter === "no-date" && !renewalDates.length)
+      || (renewalFilter === "overdue" && renewalDates.some((date) => daysUntil(date) < 0))
+      || (renewalFilter === "next30" && renewalDates.some((date) => daysUntil(date) >= 0 && daysUntil(date) <= 30));
+    return matchesSearch && matchesInsurer && matchesStatus && matchesRenewal;
+  });
+  const sortBy = document.querySelector("#client-sort-filter").value;
+  filtered.sort((a, b) => {
+    if (sortBy === "name") return a.full_name.localeCompare(b.full_name);
+    const dateA = clientNextRenewal(a);
+    const dateB = clientNextRenewal(b);
+    if (!dateA || !dateB) return dateA ? -1 : dateB ? 1 : a.full_name.localeCompare(b.full_name);
+    return (dateA.localeCompare(dateB) * (sortBy === "renewal-desc" ? -1 : 1)) || a.full_name.localeCompare(b.full_name);
   });
   renderClientRows(document.querySelector("#all-clients"), filtered, true);
   document.querySelector("#client-result-count").textContent = filtered.length;
-  document.querySelector("#no-search-results").hidden = filtered.length > 0 || !normalized;
+  const hasFilters = normalized || insurer || status || renewalFilter;
+  document.querySelector("#no-clients").hidden = clients.length > 0 || Boolean(hasFilters);
+  document.querySelector("#no-search-results").hidden = filtered.length > 0 || !hasFilters;
 }
 
 function filterLeads(query) {
   const normalized = query.trim().toLowerCase();
+  const insurer = document.querySelector("#lead-insurer-filter").value;
+  const followUpFilter = document.querySelector("#lead-follow-up-filter").value;
   const filtered = leads.filter((lead) =>
     [lead.full_name, lead.email, lead.phone, lead.source, lead.insurer, lead.insurance_type, lead.application_type, lead.policy_name, lead.notes, lead.date_of_birth, lead.follow_up_date]
-      .some((value) => String(value || "").toLowerCase().includes(normalized)));
+      .some((value) => String(value || "").toLowerCase().includes(normalized))
+      && (!insurer || lead.insurer === insurer)
+      && (!followUpFilter
+        || (followUpFilter === "completed" && lead.follow_up_completed)
+        || (followUpFilter === "no-date" && !lead.follow_up_date && !lead.follow_up_completed)
+        || (followUpFilter === "overdue" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) < 0)
+        || (followUpFilter === "today" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) === 0)
+        || (followUpFilter === "upcoming" && !lead.follow_up_completed && daysUntil(lead.follow_up_date) > 0)));
+  const sortBy = document.querySelector("#lead-sort-filter").value;
+  filtered.sort((a, b) => {
+    if (sortBy === "name") return a.full_name.localeCompare(b.full_name);
+    const dateA = a.follow_up_date;
+    const dateB = b.follow_up_date;
+    if (!dateA || !dateB) return dateA ? -1 : dateB ? 1 : a.full_name.localeCompare(b.full_name);
+    return (dateA.localeCompare(dateB) * (sortBy === "follow-up-desc" ? -1 : 1)) || a.full_name.localeCompare(b.full_name);
+  });
   renderLeadRows(document.querySelector("#all-leads"), filtered);
   document.querySelector("#lead-result-count").textContent = filtered.length;
-  document.querySelector("#no-lead-search-results").hidden = filtered.length > 0 || !normalized;
+  const hasFilters = normalized || insurer || followUpFilter;
+  document.querySelector("#no-leads").hidden = leads.length > 0 || Boolean(hasFilters);
+  document.querySelector("#no-lead-search-results").hidden = filtered.length > 0 || !hasFilters;
 }
 
 function showView(name) {
@@ -708,6 +764,28 @@ async function saveLead(event) {
   }
 }
 
+async function updateLeadFollowUp(lead, changes, control) {
+  const previousDate = lead.follow_up_date;
+  control.disabled = true;
+  try {
+    const { data, error } = await supabase
+      .from("leads")
+      .update(changes)
+      .eq("id", lead.id)
+      .select("id, follow_up_date, follow_up_completed")
+      .single();
+    if (error) throw error;
+    Object.assign(lead, data);
+    render();
+    announce(lead.follow_up_completed ? "Follow-up marked complete." : "Follow-up updated.");
+  } catch (error) {
+    if (control.matches("[data-follow-up-date]")) control.value = previousDate || "";
+    reportError("Could not update lead follow-up", error);
+  } finally {
+    if (control.isConnected) control.disabled = false;
+  }
+}
+
 async function deleteLead(lead) {
   if (!window.confirm(`Permanently delete the lead for ${lead.full_name}? This cannot be undone.`)) return;
   try {
@@ -722,6 +800,28 @@ async function deleteLead(lead) {
 }
 
 function bindEvents() {
+  const installButtons = document.querySelectorAll("[data-install-app]");
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt = event;
+    installButtons.forEach((button) => { button.hidden = false; });
+  });
+  window.addEventListener("appinstalled", () => {
+    installPrompt = null;
+    installButtons.forEach((button) => { button.hidden = true; });
+  });
+  installButtons.forEach((button) => button.addEventListener("click", async () => {
+    if (!installPrompt) return;
+    const prompt = installPrompt;
+    installPrompt = null;
+    installButtons.forEach((installButton) => { installButton.hidden = true; });
+    try {
+      await prompt.prompt();
+      await prompt.userChoice;
+    } catch (error) {
+      console.error("Could not show the app installation prompt.", error);
+    }
+  }));
   document.querySelectorAll(".nav-item").forEach((item) =>
     item.addEventListener("click", () => showView(item.dataset.view)));
   document.querySelectorAll("[data-view-link]").forEach((button) =>
@@ -736,6 +836,22 @@ function bindEvents() {
     button.addEventListener("click", closeLeadModal));
   document.querySelector("#client-search").addEventListener("input", (event) => filterClients(event.target.value));
   document.querySelector("#lead-search").addEventListener("input", (event) => filterLeads(event.target.value));
+  ["#client-insurer-filter", "#client-status-filter", "#client-renewal-filter", "#client-sort-filter"]
+    .forEach((selector) => document.querySelector(selector).addEventListener("change", () =>
+      filterClients(document.querySelector("#client-search").value)));
+  ["#lead-insurer-filter", "#lead-follow-up-filter", "#lead-sort-filter"]
+    .forEach((selector) => document.querySelector(selector).addEventListener("change", () =>
+      filterLeads(document.querySelector("#lead-search").value)));
+  document.addEventListener("change", (event) => {
+    const dateInput = event.target.closest("[data-follow-up-date]");
+    if (!dateInput) return;
+    const lead = leads.find((item) => item.id === dateInput.dataset.followUpDate);
+    if (!lead) return;
+    void updateLeadFollowUp(lead, {
+      follow_up_date: dateInput.value || null,
+      follow_up_completed: false,
+    }, dateInput);
+  });
   document.querySelector("#lead-form").addEventListener("submit", saveLead);
   document.querySelector("#lead-form").elements.dateOfBirth.addEventListener("input", (event) => {
     document.querySelector("#lead-form").elements.age.value = ageFromDateOfBirth(event.target.value);
@@ -771,18 +887,22 @@ function bindEvents() {
     if (event.key === "Escape" && !leadModal.hidden) closeLeadModal();
   });
   document.addEventListener("click", (event) => {
-    const leadAction = event.target.closest("[data-edit-lead], [data-email-lead], [data-calendar-lead], [data-delete-lead]");
+    const leadAction = event.target.closest("[data-edit-lead], [data-email-lead], [data-calendar-lead], [data-delete-lead], [data-toggle-follow-up]");
     if (leadAction) {
       const leadId = leadAction.dataset.editLead
         || leadAction.dataset.emailLead
         || leadAction.dataset.calendarLead
-        || leadAction.dataset.deleteLead;
+        || leadAction.dataset.deleteLead
+        || leadAction.dataset.toggleFollowUp;
       const lead = leads.find((item) => item.id === leadId);
       if (!lead) return;
       if (leadAction.hasAttribute("data-edit-lead")) openLeadModal(lead);
       if (leadAction.hasAttribute("data-email-lead")) emailLead(lead);
       if (leadAction.hasAttribute("data-calendar-lead")) downloadLeadCalendar(lead);
       if (leadAction.hasAttribute("data-delete-lead")) void deleteLead(lead);
+      if (leadAction.hasAttribute("data-toggle-follow-up")) {
+        void updateLeadFollowUp(lead, { follow_up_completed: !lead.follow_up_completed }, leadAction);
+      }
       return;
     }
     const target = event.target.closest("[data-email], [data-calendar], [data-edit], [data-delete]");
@@ -800,6 +920,10 @@ function bindEvents() {
 }
 
 async function initialize() {
+  if (import.meta.env.PROD && "serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/service-worker.js")
+      .catch((error) => console.error("Could not register the app service worker.", error));
+  }
   bindEvents();
   if (!supabaseConfigReady || !supabase) {
     showAuthMessage("Connect your Supabase project by setting VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.");
