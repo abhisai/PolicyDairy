@@ -592,6 +592,15 @@ function payoutFor(clientId, year) {
   return payouts.find((payout) => payout.client_id === clientId && payout.payout_year === Number(year));
 }
 
+function formatPayoutAmount(amount) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 })
+    .format(Number(amount) || 0);
+}
+
+function payoutMonth(payout) {
+  return dateValue(payout.paid_on)?.getMonth() ?? null;
+}
+
 function updatePayoutYearFilter() {
   const select = document.querySelector("#payout-year-filter");
   const selectedYear = select.value;
@@ -607,9 +616,50 @@ function updatePayoutYearFilter() {
 function filterPayouts() {
   const normalized = document.querySelector("#payout-search").value.trim().toLowerCase();
   const year = document.querySelector("#payout-year-filter").value;
+  const month = document.querySelector("#payout-month-filter").value;
+  const yearPayouts = payouts.filter((payout) => !year || payout.payout_year === Number(year));
+  const monthlyTotals = Array.from({ length: 12 }, (_, index) => ({
+    month: index,
+    count: 0,
+    amount: 0,
+  }));
+  yearPayouts.forEach((payout) => {
+    const monthIndex = payoutMonth(payout);
+    if (monthIndex === null) return;
+    monthlyTotals[monthIndex].count += 1;
+    monthlyTotals[monthIndex].amount += Number(payout.amount);
+  });
+  const yearTotal = yearPayouts.reduce((sum, payout) => sum + Number(payout.amount), 0);
+  const clientsPaid = new Set(yearPayouts.map((payout) => payout.client_id)).size;
+  const highestMonth = monthlyTotals.reduce((highest, current) =>
+    current.amount > highest.amount ? current : highest, monthlyTotals[0]);
+  document.querySelector("#payout-year-total").textContent = formatPayoutAmount(yearTotal);
+  document.querySelector("#payout-year-caption").textContent = year ? `For ${year}` : "Across all years";
+  document.querySelector("#payout-clients-paid").textContent = clientsPaid;
+  document.querySelector("#payout-average").textContent = formatPayoutAmount(
+    yearPayouts.length ? yearTotal / yearPayouts.length : 0,
+  );
+  document.querySelector("#payout-highest-month").textContent = highestMonth.amount
+    ? new Intl.DateTimeFormat(undefined, { month: "short" }).format(new Date(2000, highestMonth.month, 1))
+    : "—";
+  document.querySelector("#payout-highest-month-total").textContent = highestMonth.amount
+    ? formatPayoutAmount(highestMonth.amount)
+    : "No payouts yet";
+  const maxMonthlyAmount = Math.max(...monthlyTotals.map((item) => item.amount), 0);
+  document.querySelector("#payout-month-breakdown").innerHTML = monthlyTotals.map((item) => {
+    const monthName = new Intl.DateTimeFormat(undefined, { month: "long" }).format(new Date(2000, item.month, 1));
+    const width = maxMonthlyAmount ? Math.round((item.amount / maxMonthlyAmount) * 100) : 0;
+    return `<button class="payout-month-row${String(item.month) === month ? " selected" : ""}" type="button" data-payout-month="${item.month}" aria-label="Filter payout details to ${monthName}: ${formatPayoutAmount(item.amount)}, ${item.count} payout${item.count === 1 ? "" : "s"}">
+      <span class="payout-month-name">${monthName}</span>
+      <span class="payout-month-bar" aria-hidden="true"><span style="width:${width}%"></span></span>
+      <span class="payout-month-count">${item.count} payout${item.count === 1 ? "" : "s"}</span>
+      <strong class="payout-month-amount">${formatPayoutAmount(item.amount)}</strong>
+    </button>`;
+  }).join("");
   const filtered = payouts.filter((payout) => {
     const client = clients.find((item) => item.id === payout.client_id);
     return (!year || payout.payout_year === Number(year))
+      && (month === "" || payoutMonth(payout) === Number(month))
       && [client?.full_name, payout.payout_year, payout.amount, payout.paid_on, payout.notes]
         .some((value) => String(value || "").toLowerCase().includes(normalized));
   });
@@ -618,7 +668,7 @@ function filterPayouts() {
     return `<tr>
       <td data-label="Client">${client ? renderClientIdentity(client) : safeText("Unknown client")}</td>
       <td data-label="Year">${payout.payout_year}</td>
-      <td data-label="Amount">${new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(Number(payout.amount))}</td>
+      <td data-label="Amount">${formatPayoutAmount(payout.amount)}</td>
       <td data-label="Paid on">${formatDate(payout.paid_on)}</td>
       <td class="payout-notes" data-label="Notes">${safeText(payout.notes || "—")}</td>
       <td data-label="Actions"><button class="row-action" type="button" data-edit-payout="${safeText(payout.id)}">Edit</button></td>
@@ -1420,6 +1470,7 @@ function bindEvents() {
   document.querySelector("#client-search").addEventListener("input", (event) => filterClients(event.target.value));
   document.querySelector("#payout-search").addEventListener("input", filterPayouts);
   document.querySelector("#payout-year-filter").addEventListener("change", filterPayouts);
+  document.querySelector("#payout-month-filter").addEventListener("change", filterPayouts);
   document.querySelector("#lead-search").addEventListener("input", (event) => filterLeads(event.target.value));
   document.querySelector("#clear-client-filters").addEventListener("click", () => {
     document.querySelector("#client-search").value = "";
@@ -1528,6 +1579,13 @@ function bindEvents() {
     }
   });
   document.addEventListener("click", (event) => {
+    const payoutMonthButton = event.target.closest("[data-payout-month]");
+    if (payoutMonthButton) {
+      document.querySelector("#payout-month-filter").value = payoutMonthButton.dataset.payoutMonth;
+      filterPayouts();
+      document.querySelector("#payout-month-filter").focus();
+      return;
+    }
     const payoutAction = event.target.closest("[data-edit-payout], [data-add-payout]");
     if (payoutAction) {
       if (payoutAction.hasAttribute("data-edit-payout")) {

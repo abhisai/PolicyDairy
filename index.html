@@ -325,9 +325,40 @@
             </div>
             <button class="button button-primary" type="button" data-open-payout><span class="button-plus" aria-hidden="true">+</span> Record payout</button>
           </div>
+          <div class="stats-grid payout-summary-grid" aria-label="Payout summary">
+            <article class="stat-card">
+              <div class="stat-top"><span>Total payouts</span><span class="stat-icon blue-icon" aria-hidden="true">₹</span></div>
+              <div class="stat-number" id="payout-year-total">₹0</div>
+              <div class="stat-foot" id="payout-year-caption">For 2026</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span>Clients paid</span><span class="stat-icon green-icon" aria-hidden="true">♙</span></div>
+              <div class="stat-number" id="payout-clients-paid">0</div>
+              <div class="stat-foot">Unique clients in selected year</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span>Average payout</span><span class="stat-icon violet-icon" aria-hidden="true">↗</span></div>
+              <div class="stat-number" id="payout-average">₹0</div>
+              <div class="stat-foot">Per recorded payout</div>
+            </article>
+            <article class="stat-card">
+              <div class="stat-top"><span>Highest month</span><span class="stat-icon amber-icon" aria-hidden="true">◷</span></div>
+              <div class="stat-number" id="payout-highest-month">—</div>
+              <div class="stat-foot" id="payout-highest-month-total">No payouts yet</div>
+            </article>
+          </div>
+          <section class="card payout-monthly-card">
+            <div class="card-heading">
+              <div>
+                <h2>Monthly breakdown</h2>
+                <p>Amounts grouped by payout date for the selected payout year. Select a month to view its records.</p>
+              </div>
+            </div>
+            <div class="payout-month-list" id="payout-month-breakdown"></div>
+          </section>
           <section class="card full-list-card">
             <div class="list-toolbar">
-              <div><h2>Payout history <span class="result-count" id="payout-result-count" aria-live="polite" aria-atomic="true">0</span></h2><p>One annual payout per client</p></div>
+              <div><h2>Payout details <span class="result-count" id="payout-result-count" aria-live="polite" aria-atomic="true">0</span></h2><p>One annual payout per client</p></div>
               <div class="list-filters">
                 <label class="search-box">
                   <span aria-hidden="true">⌕</span>
@@ -335,6 +366,15 @@
                 </label>
                 <label class="filter-field">Year
                   <select class="filter-select" id="payout-year-filter"><option value="">All years</option></select>
+                </label>
+                <label class="filter-field">Month paid
+                  <select class="filter-select" id="payout-month-filter">
+                    <option value="">All months</option>
+                    <option value="0">January</option><option value="1">February</option><option value="2">March</option>
+                    <option value="3">April</option><option value="4">May</option><option value="5">June</option>
+                    <option value="6">July</option><option value="7">August</option><option value="8">September</option>
+                    <option value="9">October</option><option value="10">November</option><option value="11">December</option>
+                  </select>
                 </label>
               </div>
             </div>
@@ -351,7 +391,7 @@
               <p>Add a client’s payout for a year to start building their payout history.</p>
               <button class="button button-primary" type="button" data-open-payout>Record first payout</button>
             </div>
-            <p class="empty-state" id="no-payout-search-results" hidden>No payouts match your search and year filter.</p>
+            <p class="empty-state" id="no-payout-search-results" hidden>No payouts match your search and selected year/month.</p>
           </section>
         </section>
 

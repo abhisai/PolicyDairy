@@ -245,6 +245,31 @@ tbody tr:last-child td { border-bottom: 0; }
 .policy-name { color: #526074; font-weight: 500; }
 .policy-ref { display: block; margin-top: 4px; color: #687588; font-size: 10px; }
 .payout-notes { min-width: 180px; max-width: 340px; white-space: normal; }
+.payout-summary-grid .stat-number { font-size: clamp(18px, 2vw, 28px); overflow-wrap: anywhere; }
+.payout-monthly-card { margin-bottom: 18px; }
+.payout-month-list { margin-top: 15px; border-top: 1px solid #f0f2f5; }
+.payout-month-row {
+  display: grid;
+  grid-template-columns: minmax(75px, 110px) minmax(70px, 1fr) minmax(75px, 100px) minmax(120px, 150px);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 47px;
+  padding: 7px 4px;
+  border: 0;
+  border-bottom: 1px solid #f0f2f5;
+  color: #526074;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+.payout-month-row:hover, .payout-month-row.selected { background: #f7f9fd; }
+.payout-month-row.selected .payout-month-name { color: #426ed8; font-weight: 700; }
+.payout-month-name { font-size: 12px; }
+.payout-month-bar { display: block; height: 8px; overflow: hidden; border-radius: 8px; background: #f0f3f8; }
+.payout-month-bar > span { display: block; height: 100%; border-radius: inherit; background: #6689e8; }
+.payout-month-count { color: #8290a1; font-size: 11px; }
+.payout-month-amount { color: #3f4c5f; font-size: 12px; font-weight: 600; text-align: right; }
 .status-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px; color: #328263; background: #eaf7f1; font-size: 10px; font-weight: 600; }
 .status-badge .status-dot { width: 5px; height: 5px; background: #42a982; }
 .status-badge.status-other { color: #8b6a36; background: #fff5e3; }
@@ -441,6 +466,9 @@ tbody tr:last-child td { border-bottom: 0; }
   .inline-date-field input { min-height: 44px; }
   .form-section-grid { grid-template-columns: 1fr; }
   .form-section-grid .field-wide { grid-column: auto; }
+  .payout-month-row { grid-template-columns: 82px minmax(35px, 1fr) minmax(110px, auto); gap: 8px; }
+  .payout-month-count { grid-column: 2; grid-row: 2; }
+  .payout-month-amount { grid-column: 3; grid-row: 1 / span 2; }
 }
 @media (max-width: 520px) {
   .auth-brand { top: 17px; left: 17px; }
