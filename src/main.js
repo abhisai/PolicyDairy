@@ -2,6 +2,7 @@ import { supabase, supabaseConfigReady } from "./supabase.js";
 
 const clients = [];
 const leads = [];
+const payouts = [];
 const palette = ["lavender", "mint", "peach", "blue", "rose"];
 const leadStages = [
   ["new", "New"],
@@ -16,6 +17,7 @@ const leadStages = [
 const panels = {
   dashboard: document.querySelector("#dashboard-view"),
   clients: document.querySelector("#clients-view"),
+  payouts: document.querySelector("#payouts-view"),
   leads: document.querySelector("#leads-view"),
   renewals: document.querySelector("#renewals-view"),
 };
@@ -23,13 +25,16 @@ const authScreen = document.querySelector("#auth-screen");
 const appShell = document.querySelector("#app-shell");
 const authMessage = document.querySelector("#auth-message");
 const modal = document.querySelector("#client-modal");
+const payoutModal = document.querySelector("#payout-modal");
 const leadModal = document.querySelector("#lead-modal");
 const toast = document.querySelector("#toast");
 let currentUser = null;
 let workspaceId = null;
 let workspaceRole = null;
 let clientModalOpener = null;
+let payoutModalOpener = null;
 let leadModalOpener = null;
+let payoutYearFilterInitialized = false;
 let toastTimer;
 let installPrompt = null;
 let pushEndpointForCurrentUser = null;
@@ -156,6 +161,7 @@ function displaySignIn(message = "") {
   workspaceRole = null;
   clients.splice(0, clients.length);
   leads.splice(0, leads.length);
+  payouts.splice(0, payouts.length);
   appShell.hidden = true;
   authScreen.hidden = false;
   document.querySelector("#login-form").hidden = false;
@@ -208,6 +214,17 @@ async function loadClients() {
   render();
 }
 
+async function loadPayouts() {
+  const { data, error } = await supabase
+    .from("client_payouts")
+    .select("id, client_id, payout_year, amount, paid_on, notes")
+    .order("payout_year", { ascending: false })
+    .order("paid_on", { ascending: false });
+  if (error) throw error;
+  payouts.splice(0, payouts.length, ...(data || []));
+  render();
+}
+
 async function loadLeads() {
   const { data, error } = await supabase
     .from("leads")
@@ -223,6 +240,7 @@ async function showWorkspace(user) {
   try {
     await loadWorkspace(user);
     await loadClients();
+    await loadPayouts();
     await loadLeads();
     render();
     authScreen.hidden = true;
@@ -272,10 +290,11 @@ function rowActions(client) {
     ? `<button class="row-action" type="button" data-calendar="${safeText(client.id)}"><span class="row-action-icon" aria-hidden="true">＋</span> Calendar</button>`
     : "";
   const editButton = `<button class="row-action" type="button" data-edit="${safeText(client.id)}"><span class="row-action-icon" aria-hidden="true">✎</span> Edit</button>`;
+  const payoutButton = `<button class="row-action" type="button" data-add-payout="${safeText(client.id)}"><span class="row-action-icon" aria-hidden="true">₹</span> Payout</button>`;
   const deleteButton = workspaceRole === "owner"
     ? `<button class="row-action delete-action" type="button" data-delete="${safeText(client.id)}">Delete</button>`
     : "";
-  return `<span class="row-actions">${editButton}${whatsappButton}${emailButton}${calendarButton}${deleteButton}</span>`;
+  return `<span class="row-actions">${editButton}${payoutButton}${whatsappButton}${emailButton}${calendarButton}${deleteButton}</span>`;
 }
 
 function renderClientRows(target, items, includeContact = false) {
@@ -453,6 +472,8 @@ function render() {
   renderLeadFollowUps(document.querySelector("#dashboard-lead-follow-ups"), dashboardLeadFollowUps);
   renderClientRows(document.querySelector("#recent-clients"), clients.slice(0, 4));
   filterClients(document.querySelector("#client-search").value);
+  updatePayoutYearFilter();
+  filterPayouts();
   filterLeads(document.querySelector("#lead-search").value);
   filterRenewals();
 }
@@ -567,6 +588,48 @@ function filterRenewals() {
   document.querySelector("#clear-renewal-filters").hidden = !hasFilters;
 }
 
+function payoutFor(clientId, year) {
+  return payouts.find((payout) => payout.client_id === clientId && payout.payout_year === Number(year));
+}
+
+function updatePayoutYearFilter() {
+  const select = document.querySelector("#payout-year-filter");
+  const selectedYear = select.value;
+  const years = [...new Set([new Date().getFullYear(), ...payouts.map((payout) => payout.payout_year)])]
+    .sort((a, b) => b - a);
+  select.innerHTML = '<option value="">All years</option>'
+    + years.map((year) => `<option value="${year}">${year}</option>`).join("");
+  if (years.some((year) => String(year) === selectedYear)) select.value = selectedYear;
+  else if (!payoutYearFilterInitialized) select.value = String(new Date().getFullYear());
+  payoutYearFilterInitialized = true;
+}
+
+function filterPayouts() {
+  const normalized = document.querySelector("#payout-search").value.trim().toLowerCase();
+  const year = document.querySelector("#payout-year-filter").value;
+  const filtered = payouts.filter((payout) => {
+    const client = clients.find((item) => item.id === payout.client_id);
+    return (!year || payout.payout_year === Number(year))
+      && [client?.full_name, payout.payout_year, payout.amount, payout.paid_on, payout.notes]
+        .some((value) => String(value || "").toLowerCase().includes(normalized));
+  });
+  document.querySelector("#all-payouts").innerHTML = filtered.map((payout) => {
+    const client = clients.find((item) => item.id === payout.client_id);
+    return `<tr>
+      <td data-label="Client">${client ? renderClientIdentity(client) : safeText("Unknown client")}</td>
+      <td data-label="Year">${payout.payout_year}</td>
+      <td data-label="Amount">${new Intl.NumberFormat(undefined, { style: "currency", currency: "INR" }).format(Number(payout.amount))}</td>
+      <td data-label="Paid on">${formatDate(payout.paid_on)}</td>
+      <td class="payout-notes" data-label="Notes">${safeText(payout.notes || "—")}</td>
+      <td data-label="Actions"><button class="row-action" type="button" data-edit-payout="${safeText(payout.id)}">Edit</button></td>
+    </tr>`;
+  }).join("");
+  document.querySelector("#payout-result-count").textContent = filtered.length;
+  const hasPayouts = payouts.length > 0;
+  document.querySelector("#no-payouts").hidden = hasPayouts;
+  document.querySelector("#no-payout-search-results").hidden = filtered.length > 0 || !hasPayouts;
+}
+
 function showView(name) {
   if (!panels[name]) return;
   Object.entries(panels).forEach(([key, panel]) => {
@@ -580,7 +643,7 @@ function showView(name) {
     if (active) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   });
-  const labels = { dashboard: "Overview", clients: "Clients", leads: "Leads", renewals: "Renewals" };
+  const labels = { dashboard: "Overview", clients: "Clients", payouts: "Payouts", leads: "Leads", renewals: "Renewals" };
   document.querySelector("#breadcrumb-current").textContent = labels[name];
   window.scrollTo({
     top: 0,
@@ -631,6 +694,53 @@ function closeModal(restoreFocus = true) {
   document.querySelector("#client-form").reset();
   if (restoreFocus) focusAfterDialog(clientModalOpener);
   clientModalOpener = null;
+}
+
+function payoutYears() {
+  const currentYear = new Date().getFullYear();
+  const years = new Set(payouts.map((payout) => payout.payout_year));
+  for (let year = currentYear + 2; year >= currentYear - 20; year -= 1) years.add(year);
+  return [...years].sort((a, b) => b - a);
+}
+
+function setPayoutFormRecord(payout = null) {
+  const form = document.querySelector("#payout-form");
+  form.dataset.payoutId = payout?.id || "";
+  form.elements.amount.value = payout?.amount ?? "";
+  form.elements.paidOn.value = payout?.paid_on || localDateInputValue();
+  form.elements.notes.value = payout?.notes || "";
+  document.querySelector("#payout-modal-title").textContent = payout ? "Edit annual payout" : "Record annual payout";
+  form.querySelector('button[type="submit"]').textContent = payout ? "Save changes" : "Save payout";
+}
+
+function syncPayoutFormRecord() {
+  const form = document.querySelector("#payout-form");
+  const existing = payoutFor(form.elements.clientId.value, form.elements.payoutYear.value);
+  setPayoutFormRecord(existing || null);
+}
+
+function openPayoutModal(payout = null, clientId = "") {
+  const form = document.querySelector("#payout-form");
+  form.reset();
+  const clientSelect = form.elements.clientId;
+  clientSelect.innerHTML = '<option value="">Select a client</option>'
+    + clients.map((client) => `<option value="${safeText(client.id)}">${safeText(client.full_name)}</option>`).join("");
+  const yearSelect = form.elements.payoutYear;
+  yearSelect.innerHTML = payoutYears().map((year) => `<option value="${year}">${year}</option>`).join("");
+  clientSelect.value = payout?.client_id || clientId || "";
+  yearSelect.value = String(payout?.payout_year || new Date().getFullYear());
+  setPayoutFormRecord(payout || payoutFor(clientSelect.value, yearSelect.value) || null);
+  payoutModalOpener = document.activeElement;
+  payoutModal.hidden = false;
+  if (clientSelect.value) form.elements.amount.focus();
+  else clientSelect.focus();
+}
+
+function closePayoutModal(restoreFocus = true) {
+  payoutModal.hidden = true;
+  document.querySelector("#payout-form").reset();
+  if (restoreFocus) focusAfterDialog(payoutModalOpener);
+  payoutModalOpener = null;
 }
 
 function openLeadModal(lead = null) {
@@ -899,12 +1009,47 @@ async function saveClient(event) {
   }
 }
 
+async function savePayout(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  const values = new FormData(form);
+  const clientId = String(values.get("clientId") || "");
+  const payoutYear = Number(values.get("payoutYear"));
+  const amount = Number(values.get("amount"));
+  const paidOn = String(values.get("paidOn") || "");
+  const notes = String(values.get("notes") || "").trim() || null;
+  if (!clientId || !Number.isInteger(payoutYear) || !amount || amount <= 0 || !paidOn) {
+    announce("Choose a client and enter a valid year, amount, and payout date.", true);
+    return;
+  }
+  submit.disabled = true;
+  try {
+    const payoutId = form.dataset.payoutId;
+    const { error } = payoutId
+      ? await supabase.from("client_payouts")
+        .update({ client_id: clientId, payout_year: payoutYear, amount, paid_on: paidOn, notes })
+        .eq("id", payoutId)
+      : await supabase.from("client_payouts")
+        .insert({ workspace_id: workspaceId, client_id: clientId, payout_year: payoutYear, amount, paid_on: paidOn, notes });
+    if (error) throw error;
+    closePayoutModal();
+    await loadPayouts();
+    announce(payoutId ? "Payout details updated." : "Annual payout recorded.");
+  } catch (error) {
+    reportError("Could not save payout", error);
+  } finally {
+    submit.disabled = false;
+  }
+}
+
 async function deleteClient(client) {
   if (!window.confirm(`Permanently delete ${client.full_name} and their policy records? This cannot be undone.`)) return;
   try {
     const { error } = await supabase.from("clients").delete().eq("id", client.id);
     if (error) throw error;
     await loadClients();
+    await loadPayouts();
     announce("Client and related policy records deleted.");
   } catch (error) {
     reportError("Could not delete client", error);
@@ -1262,13 +1407,19 @@ function bindEvents() {
     button.addEventListener("click", () => showView(button.dataset.viewLink)));
   document.querySelectorAll("[data-open-client]").forEach((button) =>
     button.addEventListener("click", () => openModal()));
+  document.querySelectorAll("[data-open-payout]").forEach((button) =>
+    button.addEventListener("click", () => openPayoutModal()));
   document.querySelectorAll("[data-close-modal]").forEach((button) =>
     button.addEventListener("click", closeModal));
+  document.querySelectorAll("[data-close-payout-modal]").forEach((button) =>
+    button.addEventListener("click", closePayoutModal));
   document.querySelectorAll("[data-open-lead]").forEach((button) =>
     button.addEventListener("click", () => openLeadModal()));
   document.querySelectorAll("[data-close-lead-modal]").forEach((button) =>
     button.addEventListener("click", closeLeadModal));
   document.querySelector("#client-search").addEventListener("input", (event) => filterClients(event.target.value));
+  document.querySelector("#payout-search").addEventListener("input", filterPayouts);
+  document.querySelector("#payout-year-filter").addEventListener("change", filterPayouts);
   document.querySelector("#lead-search").addEventListener("input", (event) => filterLeads(event.target.value));
   document.querySelector("#clear-client-filters").addEventListener("click", () => {
     document.querySelector("#client-search").value = "";
@@ -1310,6 +1461,9 @@ function bindEvents() {
     }, dateInput);
   });
   document.querySelector("#lead-form").addEventListener("submit", saveLead);
+  document.querySelector("#payout-form").addEventListener("submit", savePayout);
+  document.querySelector("#payout-form").elements.clientId.addEventListener("change", syncPayoutFormRecord);
+  document.querySelector("#payout-form").elements.payoutYear.addEventListener("change", syncPayoutFormRecord);
   document.querySelector("#lead-form").elements.dateOfBirth.addEventListener("input", (event) => {
     document.querySelector("#lead-form").elements.age.value = ageFromDateOfBirth(event.target.value);
   });
@@ -1343,13 +1497,17 @@ function bindEvents() {
   modal.addEventListener("click", (event) => {
     if (event.target === modal) closeModal();
   });
+  payoutModal.addEventListener("click", (event) => {
+    if (event.target === payoutModal) closePayoutModal();
+  });
   leadModal.addEventListener("click", (event) => {
     if (event.target === leadModal) closeLeadModal();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !modal.hidden) closeModal();
+    if (event.key === "Escape" && !payoutModal.hidden) closePayoutModal();
     if (event.key === "Escape" && !leadModal.hidden) closeLeadModal();
-    const openDialog = !modal.hidden ? modal : !leadModal.hidden ? leadModal : null;
+    const openDialog = !modal.hidden ? modal : !payoutModal.hidden ? payoutModal : !leadModal.hidden ? leadModal : null;
     if (event.key !== "Tab" || !openDialog) return;
     const focusable = [...openDialog.querySelectorAll(
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -1370,6 +1528,18 @@ function bindEvents() {
     }
   });
   document.addEventListener("click", (event) => {
+    const payoutAction = event.target.closest("[data-edit-payout], [data-add-payout]");
+    if (payoutAction) {
+      if (payoutAction.hasAttribute("data-edit-payout")) {
+        const payout = payouts.find((item) => item.id === payoutAction.dataset.editPayout);
+        if (payout) openPayoutModal(payout);
+      } else {
+        const clientId = payoutAction.dataset.addPayout;
+        const payout = payoutFor(clientId, new Date().getFullYear());
+        openPayoutModal(payout || null, clientId);
+      }
+      return;
+    }
     const viewClientAction = event.target.closest("[data-view-client]");
     if (viewClientAction) {
       const client = clients.find((item) => item.id === viewClientAction.dataset.viewClient);
