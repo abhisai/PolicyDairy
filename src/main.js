@@ -217,7 +217,7 @@ async function loadClients() {
 async function loadPayouts() {
   const { data, error } = await supabase
     .from("client_payouts")
-    .select("id, client_id, payout_year, amount, paid_on, notes")
+    .select("id, client_id, policy_id, payout_year, amount, paid_on, notes")
     .order("payout_year", { ascending: false })
     .order("paid_on", { ascending: false });
   if (error) throw error;
@@ -263,10 +263,18 @@ function renderClientIdentity(client) {
 function policyMarkup(client) {
   const policies = getPolicies(client);
   if (!policies.length) return '<span class="policy-name">No policy details</span>';
-  const summary = policies.slice(0, 2).map((policy) =>
-    `<span class="policy-name">${safeText(policy.policy_name)} · ${safeText(policy.insurer)}</span><span class="policy-ref">${safeText(policy.application_type)} · ${safeText(policy.policy_type)} · ${safeText(policy.policy_reference || "No reference")}</span><span class="policy-ref">Applied ${formatDate(policy.applied_date)} · Inception ${formatDate(policy.inception_date)}</span>`,
+  return policies.map((policy) =>
+    `<span class="policy-name">${safeText(policy.policy_name)} · ${safeText(policy.insurer)}</span><span class="policy-ref">${safeText(policy.application_type)} · ${safeText(policy.policy_type)} · ${safeText(policy.policy_reference || "No reference")}</span><span class="policy-ref">Applied ${formatDate(policy.applied_date)} · Inception ${formatDate(policy.inception_date)}</span>${payoutMarkup(policy)}`,
   ).join("");
-  return summary + (policies.length > 2 ? `<span class="policy-ref">+${policies.length - 2} more</span>` : "");
+}
+
+function payoutMarkup(policy) {
+  const policyPayouts = payouts.filter((payout) => payout.policy_id === policy.id)
+    .sort((a, b) => b.payout_year - a.payout_year);
+  if (!policyPayouts.length) return '<span class="policy-ref payout-status-pending">Payout not recorded</span>';
+  return policyPayouts.map((payout) =>
+    `<span class="policy-ref payout-status-complete">Payout completed · ${payout.payout_year} · ${formatPayoutAmount(payout.amount)} · ${formatDate(payout.paid_on)}</span>`,
+  ).join("");
 }
 
 function statusMarkup(client) {
@@ -588,8 +596,14 @@ function filterRenewals() {
   document.querySelector("#clear-renewal-filters").hidden = !hasFilters;
 }
 
-function payoutFor(clientId, year) {
-  return payouts.find((payout) => payout.client_id === clientId && payout.payout_year === Number(year));
+function payoutFor(policyId, year) {
+  return payouts.find((payout) => payout.policy_id === policyId && payout.payout_year === Number(year));
+}
+
+function policyForPayout(payout) {
+  const client = clients.find((item) => item.id === payout.client_id);
+  const policy = client ? getPolicies(client).find((item) => item.id === payout.policy_id) : null;
+  return { client, policy };
 }
 
 function formatPayoutAmount(amount) {
@@ -630,12 +644,12 @@ function filterPayouts() {
     monthlyTotals[monthIndex].amount += Number(payout.amount);
   });
   const yearTotal = yearPayouts.reduce((sum, payout) => sum + Number(payout.amount), 0);
-  const clientsPaid = new Set(yearPayouts.map((payout) => payout.client_id)).size;
+  const policiesPaid = new Set(yearPayouts.map((payout) => payout.policy_id).filter(Boolean)).size;
   const highestMonth = monthlyTotals.reduce((highest, current) =>
     current.amount > highest.amount ? current : highest, monthlyTotals[0]);
   document.querySelector("#payout-year-total").textContent = formatPayoutAmount(yearTotal);
   document.querySelector("#payout-year-caption").textContent = year ? `For ${year}` : "Across all years";
-  document.querySelector("#payout-clients-paid").textContent = clientsPaid;
+  document.querySelector("#payout-policies-paid").textContent = policiesPaid;
   document.querySelector("#payout-average").textContent = formatPayoutAmount(
     yearPayouts.length ? yearTotal / yearPayouts.length : 0,
   );
@@ -658,15 +672,17 @@ function filterPayouts() {
   }).join("");
   const filtered = payouts.filter((payout) => {
     const client = clients.find((item) => item.id === payout.client_id);
+    const policy = client ? getPolicies(client).find((item) => item.id === payout.policy_id) : null;
     return (!year || payout.payout_year === Number(year))
       && (month === "" || payoutMonth(payout) === Number(month))
-      && [client?.full_name, payout.payout_year, payout.amount, payout.paid_on, payout.notes]
+      && [client?.full_name, policy?.policy_name, policy?.insurer, payout.payout_year, payout.amount, payout.paid_on, payout.notes]
         .some((value) => String(value || "").toLowerCase().includes(normalized));
   });
   document.querySelector("#all-payouts").innerHTML = filtered.map((payout) => {
-    const client = clients.find((item) => item.id === payout.client_id);
+    const { client, policy } = policyForPayout(payout);
     return `<tr>
       <td data-label="Client">${client ? renderClientIdentity(client) : safeText("Unknown client")}</td>
+      <td data-label="Policy">${policy ? `${safeText(policy.policy_name)} · ${safeText(policy.insurer)}` : '<span class="payout-status-pending">Needs policy assignment</span>'}</td>
       <td data-label="Year">${payout.payout_year}</td>
       <td data-label="Amount">${formatPayoutAmount(payout.amount)}</td>
       <td data-label="Paid on">${formatDate(payout.paid_on)}</td>
@@ -759,31 +775,45 @@ function setPayoutFormRecord(payout = null) {
   form.elements.amount.value = payout?.amount ?? "";
   form.elements.paidOn.value = payout?.paid_on || localDateInputValue();
   form.elements.notes.value = payout?.notes || "";
-  document.querySelector("#payout-modal-title").textContent = payout ? "Edit annual payout" : "Record annual payout";
+  document.querySelector("#payout-modal-title").textContent = payout ? "Edit policy payout" : "Record annual policy payout";
   form.querySelector('button[type="submit"]').textContent = payout ? "Save changes" : "Save payout";
 }
 
 function syncPayoutFormRecord() {
   const form = document.querySelector("#payout-form");
-  const existing = payoutFor(form.elements.clientId.value, form.elements.payoutYear.value);
-  setPayoutFormRecord(existing || null);
+  const existing = payoutFor(form.elements.policyId.value, form.elements.payoutYear.value);
+  if (existing && existing.id !== form.dataset.payoutId) {
+    setPayoutFormRecord(existing);
+  } else if (!form.dataset.payoutId) {
+    setPayoutFormRecord(null);
+  }
 }
 
 function openPayoutModal(payout = null, clientId = "") {
   const form = document.querySelector("#payout-form");
   form.reset();
-  const clientSelect = form.elements.clientId;
-  clientSelect.innerHTML = '<option value="">Select a client</option>'
-    + clients.map((client) => `<option value="${safeText(client.id)}">${safeText(client.full_name)}</option>`).join("");
+  const policySelect = form.elements.policyId;
+  const policyOptions = clients.flatMap((client) => getPolicies(client).map((policy) => ({
+    client,
+    policy,
+  })));
+  policySelect.innerHTML = '<option value="">Select a client policy</option>'
+    + policyOptions.map(({ client, policy }) =>
+      `<option value="${safeText(policy.id)}">${safeText(client.full_name)} — ${safeText(policy.policy_name)} · ${safeText(policy.insurer)}</option>`,
+    ).join("");
   const yearSelect = form.elements.payoutYear;
   yearSelect.innerHTML = payoutYears().map((year) => `<option value="${year}">${year}</option>`).join("");
-  clientSelect.value = payout?.client_id || clientId || "";
+  const client = clients.find((item) => item.id === clientId);
+  const clientPolicies = client ? getPolicies(client) : [];
+  const policyId = payout?.policy_id
+    || (!payout && clientPolicies.length === 1 ? clientPolicies[0].id : "");
+  policySelect.value = policyId;
   yearSelect.value = String(payout?.payout_year || new Date().getFullYear());
-  setPayoutFormRecord(payout || payoutFor(clientSelect.value, yearSelect.value) || null);
+  setPayoutFormRecord(payout || payoutFor(policySelect.value, yearSelect.value) || null);
   payoutModalOpener = document.activeElement;
   payoutModal.hidden = false;
-  if (clientSelect.value) form.elements.amount.focus();
-  else clientSelect.focus();
+  if (policySelect.value) form.elements.amount.focus();
+  else policySelect.focus();
 }
 
 function closePayoutModal(restoreFocus = true) {
@@ -1064,13 +1094,14 @@ async function savePayout(event) {
   const form = event.currentTarget;
   const submit = form.querySelector('button[type="submit"]');
   const values = new FormData(form);
-  const clientId = String(values.get("clientId") || "");
+  const policyId = String(values.get("policyId") || "");
   const payoutYear = Number(values.get("payoutYear"));
   const amount = Number(values.get("amount"));
   const paidOn = String(values.get("paidOn") || "");
   const notes = String(values.get("notes") || "").trim() || null;
-  if (!clientId || !Number.isInteger(payoutYear) || !amount || amount <= 0 || !paidOn) {
-    announce("Choose a client and enter a valid year, amount, and payout date.", true);
+  const client = clients.find((item) => getPolicies(item).some((policy) => policy.id === policyId));
+  if (!client || !Number.isInteger(payoutYear) || !amount || amount <= 0 || !paidOn) {
+    announce("Choose a client policy and enter a valid year, amount, and payout date.", true);
     return;
   }
   submit.disabled = true;
@@ -1078,10 +1109,10 @@ async function savePayout(event) {
     const payoutId = form.dataset.payoutId;
     const { error } = payoutId
       ? await supabase.from("client_payouts")
-        .update({ client_id: clientId, payout_year: payoutYear, amount, paid_on: paidOn, notes })
+        .update({ client_id: client.id, policy_id: policyId, payout_year: payoutYear, amount, paid_on: paidOn, notes })
         .eq("id", payoutId)
       : await supabase.from("client_payouts")
-        .insert({ workspace_id: workspaceId, client_id: clientId, payout_year: payoutYear, amount, paid_on: paidOn, notes });
+        .insert({ workspace_id: workspaceId, client_id: client.id, policy_id: policyId, payout_year: payoutYear, amount, paid_on: paidOn, notes });
     if (error) throw error;
     closePayoutModal();
     await loadPayouts();
@@ -1513,7 +1544,7 @@ function bindEvents() {
   });
   document.querySelector("#lead-form").addEventListener("submit", saveLead);
   document.querySelector("#payout-form").addEventListener("submit", savePayout);
-  document.querySelector("#payout-form").elements.clientId.addEventListener("change", syncPayoutFormRecord);
+  document.querySelector("#payout-form").elements.policyId.addEventListener("change", syncPayoutFormRecord);
   document.querySelector("#payout-form").elements.payoutYear.addEventListener("change", syncPayoutFormRecord);
   document.querySelector("#lead-form").elements.dateOfBirth.addEventListener("input", (event) => {
     document.querySelector("#lead-form").elements.age.value = ageFromDateOfBirth(event.target.value);
@@ -1593,7 +1624,11 @@ function bindEvents() {
         if (payout) openPayoutModal(payout);
       } else {
         const clientId = payoutAction.dataset.addPayout;
-        const payout = payoutFor(clientId, new Date().getFullYear());
+        const client = clients.find((item) => item.id === clientId);
+        const clientPolicies = client ? getPolicies(client) : [];
+        const payout = clientPolicies.length === 1
+          ? payoutFor(clientPolicies[0].id, new Date().getFullYear())
+          : null;
         openPayoutModal(payout || null, clientId);
       }
       return;

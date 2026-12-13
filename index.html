@@ -321,7 +321,7 @@
             <div>
               <p class="eyebrow">CLIENT EARNINGS</p>
               <h1 id="payouts-title" tabindex="-1">Annual payouts</h1>
-              <p class="page-subtitle">Track each client’s payout by year, with the payment date and reference notes.</p>
+              <p class="page-subtitle">Track each policy’s annual payout, payment date, and reference notes.</p>
             </div>
             <button class="button button-primary" type="button" data-open-payout><span class="button-plus" aria-hidden="true">+</span> Record payout</button>
           </div>
@@ -332,9 +332,9 @@
               <div class="stat-foot" id="payout-year-caption">For 2026</div>
             </article>
             <article class="stat-card">
-              <div class="stat-top"><span>Clients paid</span><span class="stat-icon green-icon" aria-hidden="true">♙</span></div>
-              <div class="stat-number" id="payout-clients-paid">0</div>
-              <div class="stat-foot">Unique clients in selected year</div>
+              <div class="stat-top"><span>Policies paid</span><span class="stat-icon green-icon" aria-hidden="true">♙</span></div>
+              <div class="stat-number" id="payout-policies-paid">0</div>
+              <div class="stat-foot">Policies with a payout in selected year</div>
             </article>
             <article class="stat-card">
               <div class="stat-top"><span>Average payout</span><span class="stat-icon violet-icon" aria-hidden="true">↗</span></div>
@@ -358,7 +358,7 @@
           </section>
           <section class="card full-list-card">
             <div class="list-toolbar">
-              <div><h2>Payout details <span class="result-count" id="payout-result-count" aria-live="polite" aria-atomic="true">0</span></h2><p>One annual payout per client</p></div>
+              <div>              <h2>Payout details <span class="result-count" id="payout-result-count" aria-live="polite" aria-atomic="true">0</span></h2><p>One annual payout per policy</p></div>
               <div class="list-filters">
                 <label class="search-box">
                   <span aria-hidden="true">⌕</span>
@@ -381,14 +381,14 @@
             <div class="table-wrap">
               <table class="record-table">
                 <thead>
-                  <tr><th>CLIENT</th><th>YEAR</th><th>AMOUNT</th><th>PAID ON</th><th>NOTES</th><th></th></tr>
+                  <tr><th>CLIENT</th><th>POLICY</th><th>YEAR</th><th>AMOUNT</th><th>PAID ON</th><th>NOTES</th><th></th></tr>
                 </thead>
                 <tbody id="all-payouts"></tbody>
               </table>
             </div>
             <div class="empty-state lead-empty-state" id="no-payouts" hidden>
               <strong>No payouts recorded yet</strong>
-              <p>Add a client’s payout for a year to start building their payout history.</p>
+              <p>Add a policy payout for a year to start building your payout history.</p>
               <button class="button button-primary" type="button" data-open-payout>Record first payout</button>
             </div>
             <p class="empty-state" id="no-payout-search-results" hidden>No payouts match your search and selected year/month.</p>
@@ -575,13 +575,13 @@
           </div>
           <button class="icon-button modal-close" type="button" data-close-payout-modal aria-label="Close dialog">×</button>
         </div>
-        <p class="modal-notice" id="payout-modal-description">Record one payout for a client and year. You can update it later if needed.</p>
+        <p class="modal-notice" id="payout-modal-description">Record one completed payout for a policy and year. You can update it later if needed.</p>
         <form id="payout-form">
           <fieldset class="form-section">
             <legend>Payout details</legend>
             <div class="form-section-grid">
-              <label class="field field-wide">Client <span>*</span>
-                <select name="clientId" required><option value="">Select a client</option></select>
+              <label class="field field-wide">Client policy <span>*</span>
+                <select name="policyId" required><option value="">Select a client policy</option></select>
               </label>
               <label class="field">Year <span>*</span>
                 <select name="payoutYear" required></select>
