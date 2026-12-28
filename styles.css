@@ -169,7 +169,8 @@ h1 { margin-bottom: 7px; color: #202b3b; font: 700 30px/1.25 "Manrope", sans-ser
 .button-plus { font-size: 20px; font-weight: 400; line-height: 0; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; margin-bottom: 19px; }
 .analytics-summary-grid .stat-number { font-size: clamp(18px, 2vw, 28px); overflow-wrap: anywhere; }
-.analytics-year-field { flex: 0 0 150px; }
+.analytics-filters { display: flex; flex: 0 1 540px; align-items: flex-end; justify-content: flex-end; gap: 10px; }
+.analytics-filters .filter-field { flex: 1 1 145px; }
 .analytics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
 .analytics-card { min-width: 0; }
 .analytics-month-list, .analytics-breakdown { display: grid; gap: 10px; margin-top: 17px; }
@@ -416,6 +417,7 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 @media (max-width: 780px) {
   .analytics-grid { grid-template-columns: 1fr; }
+  .analytics-page-heading { flex-direction: column; align-items: stretch; gap: 14px; }
   .sidebar {
     position: fixed;
     inset: auto 0 0;
@@ -501,7 +503,8 @@ tbody tr:last-child td { border-bottom: 0; }
   .inline-date-field input { min-height: 44px; }
   .form-section-grid { grid-template-columns: 1fr; }
   .form-section-grid .field-wide { grid-column: auto; }
-  .analytics-year-field { width: 100%; flex-basis: auto; }
+  .analytics-filters { width: 100%; flex-basis: auto; justify-content: flex-start; }
+  .analytics-filters .filter-field { min-width: 0; }
   .analytics-month-row { grid-template-columns: 60px minmax(30px, 1fr) 62px minmax(85px, 105px); gap: 7px; font-size: 10px; }
   .analytics-month-row small { font-size: 9px; }
   .analytics-breakdown-row { grid-template-columns: minmax(85px, 1fr) minmax(35px, .7fr) auto; gap: 7px; }
