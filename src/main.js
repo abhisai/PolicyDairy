@@ -18,6 +18,7 @@ const panels = {
   dashboard: document.querySelector("#dashboard-view"),
   clients: document.querySelector("#clients-view"),
   payouts: document.querySelector("#payouts-view"),
+  analytics: document.querySelector("#analytics-view"),
   leads: document.querySelector("#leads-view"),
   renewals: document.querySelector("#renewals-view"),
 };
@@ -35,6 +36,7 @@ let clientModalOpener = null;
 let payoutModalOpener = null;
 let leadModalOpener = null;
 let payoutYearFilterInitialized = false;
+let analyticsYearFilterInitialized = false;
 let toastTimer;
 let installPrompt = null;
 let pushEndpointForCurrentUser = null;
@@ -615,6 +617,214 @@ function payoutMonth(payout) {
   return dateValue(payout.paid_on)?.getMonth() ?? null;
 }
 
+function dateYear(value) {
+  const date = dateValue(String(value || "").slice(0, 10));
+  return date ? date.getFullYear() : null;
+}
+
+function allClientPolicies() {
+  return clients.flatMap((client) => getPolicies(client).map((policy) => ({ client, policy })));
+}
+
+function selectedAnalyticsYear() {
+  return document.querySelector("#analytics-year-filter").value;
+}
+
+function setAnalyticsYearOptions() {
+  const select = document.querySelector("#analytics-year-filter");
+  const selectedYear = select.value;
+  const availableYears = [
+    ...clients.map((client) => dateYear(client.created_at)),
+    ...allClientPolicies().map(({ policy }) => dateYear(policy.inception_date)),
+    ...payouts.map((payout) => Number(payout.payout_year)),
+    new Date().getFullYear(),
+  ].filter((year) => Number.isInteger(year));
+  const years = [...new Set(availableYears)].sort((a, b) => b - a);
+  select.innerHTML = '<option value="">All years</option>'
+    + years.map((year) => `<option value="${year}">${year}</option>`).join("");
+  if (years.some((year) => String(year) === selectedYear)) select.value = selectedYear;
+  else if (!analyticsYearFilterInitialized) select.value = String(new Date().getFullYear());
+  analyticsYearFilterInitialized = true;
+}
+
+function renderAnalyticsBreakdown(target, items, valueKey = "count") {
+  const maximum = Math.max(...items.map((item) => Number(item[valueKey]) || 0), 0);
+  target.innerHTML = items.length
+    ? items.map((item) => {
+      const value = Number(item[valueKey]) || 0;
+      const width = maximum ? Math.round((value / maximum) * 100) : 0;
+      const detail = item.amount !== undefined
+        ? `${formatPayoutAmount(item.amount)} · ${item.count} polic${item.count === 1 ? "y" : "ies"}`
+        : `${item.count} polic${item.count === 1 ? "y" : "ies"}`;
+      return `<div class="analytics-breakdown-row">
+        <span class="analytics-breakdown-label">${safeText(item.label)}</span>
+        <span class="analytics-bar" aria-hidden="true"><span style="width:${width}%"></span></span>
+        <strong>${safeText(detail)}</strong>
+      </div>`;
+    }).join("")
+    : '<p class="analytics-empty">No records for this period.</p>';
+}
+
+function renderAnalytics() {
+  const year = selectedAnalyticsYear();
+  const allPolicyRows = allClientPolicies();
+  const policies = allPolicyRows.map(({ policy }) => policy);
+  const issuedRows = allPolicyRows.filter(({ policy }) =>
+    ["active", "expired"].includes(policy.status)
+      && policy.inception_date
+      && (!year || dateYear(policy.inception_date) === Number(year)));
+  const issuedPolicies = issuedRows.map(({ policy }) => policy);
+  const recordedPremium = issuedPolicies.reduce((sum, policy) => sum + (Number(policy.annual_premium) || 0), 0);
+  const yearClients = clients.filter((client) =>
+    !year || dateYear(client.created_at) === Number(year));
+  const yearPayouts = payouts.filter((payout) =>
+    !year || Number(payout.payout_year) === Number(year));
+  const yearPayoutTotal = yearPayouts.reduce((sum, payout) => sum + Number(payout.amount), 0);
+  const paidPolicies = new Set(yearPayouts.map((payout) => payout.policy_id).filter(Boolean));
+  document.querySelector("#analytics-issued-count").textContent = issuedPolicies.length;
+  document.querySelector("#analytics-issued-caption").textContent = year
+    ? `Active or expired · inception in ${year}`
+    : "Active or expired · all inception years";
+  document.querySelector("#analytics-premium-total").textContent = formatPayoutAmount(recordedPremium);
+  document.querySelector("#analytics-new-clients").textContent = yearClients.length;
+  document.querySelector("#analytics-payout-total").textContent = formatPayoutAmount(yearPayoutTotal);
+  document.querySelector("#analytics-payout-caption").textContent =
+    `${paidPolicies.size} polic${paidPolicies.size === 1 ? "y" : "ies"} · ${yearPayouts.length} payout records`;
+
+  const monthTotals = Array.from({ length: 12 }, (_, month) => ({ month, count: 0, premium: 0 }));
+  issuedPolicies.forEach((policy) => {
+    const month = dateValue(policy.inception_date)?.getMonth();
+    if (month === undefined || month === null) return;
+    monthTotals[month].count += 1;
+    monthTotals[month].premium += Number(policy.annual_premium) || 0;
+  });
+  const maxMonthlyPolicies = Math.max(...monthTotals.map((item) => item.count), 0);
+  document.querySelector("#analytics-month-trend").innerHTML = monthTotals.map((item) => {
+    const label = new Intl.DateTimeFormat(undefined, { month: "long" })
+      .format(new Date(2000, item.month, 1));
+    const width = maxMonthlyPolicies ? Math.round((item.count / maxMonthlyPolicies) * 100) : 0;
+    return `<div class="analytics-month-row">
+      <span>${label}</span>
+      <span class="analytics-bar" aria-hidden="true"><span style="width:${width}%"></span></span>
+      <strong>${item.count} polic${item.count === 1 ? "y" : "ies"}</strong>
+      <small>${formatPayoutAmount(item.premium)}</small>
+    </div>`;
+  }).join("");
+
+  const policyStatuses = ["active", "pending", "expired", "cancelled"]
+    .map((status) => ({
+      label: status.charAt(0).toUpperCase() + status.slice(1),
+      count: policies.filter((policy) => policy.status === status).length,
+    }));
+  renderAnalyticsBreakdown(document.querySelector("#analytics-status-breakdown"), policyStatuses);
+
+  const byInsurer = new Map();
+  issuedPolicies.forEach((policy) => {
+    const label = policy.insurer || "Not recorded";
+    const current = byInsurer.get(label) || { label, count: 0, amount: 0 };
+    current.count += 1;
+    current.amount += Number(policy.annual_premium) || 0;
+    byInsurer.set(label, current);
+  });
+  renderAnalyticsBreakdown(
+    document.querySelector("#analytics-insurer-breakdown"),
+    [...byInsurer.values()].sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label)),
+    "amount",
+  );
+
+  const byType = new Map();
+  issuedPolicies.forEach((policy) => {
+    const label = policy.policy_type || "Not recorded";
+    byType.set(label, (byType.get(label) || 0) + 1);
+  });
+  renderAnalyticsBreakdown(
+    document.querySelector("#analytics-type-breakdown"),
+    [...byType].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
+  );
+  const byApplication = new Map();
+  issuedPolicies.forEach((policy) => {
+    const label = policy.application_type || "Not recorded";
+    byApplication.set(label, (byApplication.get(label) || 0) + 1);
+  });
+  renderAnalyticsBreakdown(
+    document.querySelector("#analytics-application-breakdown"),
+    [...byApplication].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
+  );
+
+  const activeClients = clients.filter((client) =>
+    getPolicies(client).some((policy) => policy.status === "active")).length;
+  const clientsWithoutPolicy = clients.filter((client) => getPolicies(client).length === 0).length;
+  const averagePolicies = clients.length
+    ? (policies.length / clients.length).toFixed(1)
+    : "0.0";
+  document.querySelector("#analytics-client-stats").innerHTML = `
+    <span><strong>${activeClients}</strong> clients with active policies</span>
+    <span><strong>${averagePolicies}</strong> average policies per client</span>
+    <span><strong>${clientsWithoutPolicy}</strong> clients without policies</span>`;
+  const bySource = new Map();
+  yearClients.forEach((client) => {
+    const label = client.source || "Not recorded";
+    bySource.set(label, (bySource.get(label) || 0) + 1);
+  });
+  renderAnalyticsBreakdown(
+    document.querySelector("#analytics-source-breakdown"),
+    [...bySource].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
+  );
+
+  const renewals = policies.filter((policy) => ["active", "pending"].includes(policy.status)
+    && policy.renewal_date && daysUntil(policy.renewal_date) !== null);
+  const overdue = renewals.filter((policy) => daysUntil(policy.renewal_date) < 0).length;
+  const dueWithin30 = renewals.filter((policy) => {
+    const days = daysUntil(policy.renewal_date);
+    return days >= 0 && days <= 30;
+  }).length;
+  const dueLater = renewals.filter((policy) => daysUntil(policy.renewal_date) > 30).length;
+  document.querySelector("#analytics-renewal-stats").innerHTML = `
+    <div><strong class="renewal-overdue">${overdue}</strong><span>Overdue</span></div>
+    <div><strong>${dueWithin30}</strong><span>Due in next 30 days</span></div>
+    <div><strong>${dueLater}</strong><span>Due later</span></div>`;
+
+  const payoutMonths = Array.from({ length: 12 }, (_, month) => ({
+    month,
+    count: 0,
+    amount: 0,
+  }));
+  yearPayouts.forEach((payout) => {
+    const month = payoutMonth(payout);
+    if (month === null) return;
+    payoutMonths[month].count += 1;
+    payoutMonths[month].amount += Number(payout.amount);
+  });
+  const bestPayoutMonth = payoutMonths.reduce((best, item) =>
+    item.amount > best.amount ? item : best, payoutMonths[0]);
+  document.querySelector("#analytics-payout-stats").innerHTML = `
+    <div><strong>${yearPayouts.length}</strong><span>Payout records</span></div>
+    <div><strong>${paidPolicies.size}</strong><span>Policies paid</span></div>
+    <div><strong>${bestPayoutMonth.amount
+      ? safeText(new Intl.DateTimeFormat(undefined, { month: "short" }).format(new Date(2000, bestPayoutMonth.month, 1)))
+      : "—"}</strong><span>Highest month · ${formatPayoutAmount(bestPayoutMonth.amount)}</span></div>`;
+
+  const missingPremium = policies.filter((policy) => policy.annual_premium === null || policy.annual_premium === undefined).length;
+  const missingInception = policies.filter((policy) => !policy.inception_date).length;
+  const missingApplied = policies.filter((policy) => !policy.applied_date).length;
+  const missingRenewal = policies.filter((policy) =>
+    ["active", "pending"].includes(policy.status) && !policy.renewal_date).length;
+  const missingClientContact = clients.filter((client) => !client.email && !client.phone).length;
+  const payoutsWithoutPolicy = payouts.filter((payout) => !payout.policy_id).length;
+  const completenessItems = [
+    { label: "Policies missing recorded annual premium", count: missingPremium },
+    { label: "Policies missing inception date", count: missingInception },
+    { label: "Policies missing applied date", count: missingApplied },
+    { label: "Active/pending policies missing renewal date", count: missingRenewal },
+    { label: "Policies missing insurer or policy name", count: policies.filter((policy) => !policy.insurer || !policy.policy_name).length },
+    { label: "Clients missing both email and phone", count: missingClientContact },
+    { label: "Payouts needing policy assignment", count: payoutsWithoutPolicy },
+  ].filter((item) => item.count > 0);
+  document.querySelector("#analytics-completeness").innerHTML = completenessItems.length
+    ? completenessItems.map((item) => `<div class="analytics-completeness-row"><span>${safeText(item.label)}</span><strong>${item.count}</strong></div>`).join("")
+    : '<p class="analytics-empty">All checked fields are filled in.</p>';
+}
+
 function updatePayoutYearFilter() {
   const select = document.querySelector("#payout-year-filter");
   const selectedYear = select.value;
@@ -709,7 +919,7 @@ function showView(name) {
     if (active) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   });
-  const labels = { dashboard: "Overview", clients: "Clients", payouts: "Payouts", leads: "Leads", renewals: "Renewals" };
+  const labels = { dashboard: "Overview", clients: "Clients", payouts: "Payouts", analytics: "Analytics", leads: "Leads", renewals: "Renewals" };
   document.querySelector("#breadcrumb-current").textContent = labels[name];
   window.scrollTo({
     top: 0,
@@ -1502,6 +1712,7 @@ function bindEvents() {
   document.querySelector("#payout-search").addEventListener("input", filterPayouts);
   document.querySelector("#payout-year-filter").addEventListener("change", filterPayouts);
   document.querySelector("#payout-month-filter").addEventListener("change", filterPayouts);
+  document.querySelector("#analytics-year-filter").addEventListener("change", renderAnalytics);
   document.querySelector("#lead-search").addEventListener("input", (event) => filterLeads(event.target.value));
   document.querySelector("#clear-client-filters").addEventListener("click", () => {
     document.querySelector("#client-search").value = "";
