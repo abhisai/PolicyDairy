@@ -4,6 +4,14 @@ const clients = [];
 const leads = [];
 const payouts = [];
 const palette = ["lavender", "mint", "peach", "blue", "rose"];
+const policyTypes = [
+  "Life insurance",
+  "Health insurance",
+  "Auto insurance",
+  "Critical",
+  "ULIP",
+  "Other",
+];
 const leadStages = [
   ["new", "New"],
   ["contacted", "Contacted"],
@@ -415,7 +423,7 @@ function renderLeadRows(target, items) {
       <td data-label="Contact">${safeText(lead.phone || "—")}${lead.email ? `<span class="client-sub">${safeText(lead.email)}</span>` : ""}</td>
       <td data-label="Source">${safeText(lead.source || "—")}</td>
       <td data-label="Age / DOB">${age === "" ? "—" : safeText(age)}<span class="client-sub">${formatDate(lead.date_of_birth, { month: "short", day: "numeric", year: "numeric" })}</span></td>
-      <td data-label="Insurance / policy"><span class="policy-name">${safeText(lead.insurer)}</span><span class="policy-ref">${safeText(lead.insurance_type)} insurance · ${safeText(lead.policy_name)} · ${safeText(lead.application_type)}</span></td>
+      <td data-label="Insurance / policy"><span class="policy-name">${safeText(lead.insurer)}</span><span class="policy-ref">${safeText(leadInsuranceTypeLabel(lead.insurance_type))} · ${safeText(lead.policy_name)} · ${safeText(lead.application_type)}</span></td>
       <td data-label="Pipeline stage">
         <label class="stage-select-wrap"><span class="visually-hidden">Pipeline stage for ${safeText(lead.full_name)}</span>
           <select class="stage-select" data-lead-stage="${safeText(lead.id)}">${stageOptions(lead.stage)}</select>
@@ -640,6 +648,22 @@ function selectedAnalyticsPolicyType() {
   return document.querySelector("#analytics-policy-type-filter").value;
 }
 
+function canonicalPolicyType(value) {
+  if (policyTypes.includes(value)) return value;
+  if (value === "Term" || value === "Life") return "Life insurance";
+  if (value === "Health") return "Health insurance";
+  return "Other";
+}
+
+function leadInsuranceTypeLabel(value) {
+  const legacyLabels = {
+    Health: "Health insurance",
+    Term: "Term insurance",
+    Travel: "Travel insurance",
+  };
+  return legacyLabels[value] || value;
+}
+
 function matchesAnalyticsPeriod(value, year, month) {
   if (!year && month === "") return true;
   const date = dateValue(String(value || "").slice(0, 10));
@@ -669,10 +693,6 @@ function setAnalyticsYearOptions() {
 function setAnalyticsPolicyTypeOptions() {
   const select = document.querySelector("#analytics-policy-type-filter");
   const selectedType = select.value;
-  const policyTypes = [...new Set(allClientPolicies()
-    .map(({ policy }) => policy.policy_type)
-    .filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b));
   select.innerHTML = '<option value="">All policy types</option>'
     + policyTypes.map((type) => `<option value="${safeText(type)}">${safeText(type)}</option>`).join("");
   if (policyTypes.includes(selectedType)) select.value = selectedType;
@@ -707,7 +727,7 @@ function renderAnalytics() {
   const periodLabel = [monthName, year || "all years"].filter(Boolean).join(" · ");
   const allPolicyRows = allClientPolicies();
   const policyRows = allPolicyRows.filter(({ policy }) =>
-    !policyType || policy.policy_type === policyType);
+    !policyType || canonicalPolicyType(policy.policy_type) === policyType);
   const periodPolicyRows = policyRows.filter(({ policy }) =>
     matchesAnalyticsPeriod(policy.inception_date, year, month));
   const issuedRows = periodPolicyRows.filter(({ policy }) =>
@@ -720,7 +740,8 @@ function renderAnalytics() {
     && policy.sum_insured !== undefined).length;
   const yearClients = clients.filter((client) =>
     matchesAnalyticsPeriod(client.created_at, year, month)
-      && (!policyType || getPolicies(client).some((policy) => policy.policy_type === policyType)));
+      && (!policyType || getPolicies(client).some((policy) =>
+        canonicalPolicyType(policy.policy_type) === policyType)));
   const yearPayouts = payouts.filter((payout) =>
     (!year || Number(payout.payout_year) === Number(year))
       && (month === "" || payoutMonth(payout) === Number(month))
@@ -815,7 +836,7 @@ function renderAnalytics() {
   const sumInsuredByType = new Map();
   issuedPolicies.forEach((policy) => {
     if (policy.sum_insured === null || policy.sum_insured === undefined) return;
-    const label = policy.policy_type || "Not recorded";
+    const label = canonicalPolicyType(policy.policy_type);
     const current = sumInsuredByType.get(label) || { label, count: 0, amount: 0 };
     current.count += 1;
     current.amount += Number(policy.sum_insured) || 0;
@@ -830,7 +851,7 @@ function renderAnalytics() {
 
   const byType = new Map();
   issuedPolicies.forEach((policy) => {
-    const label = policy.policy_type || "Not recorded";
+    const label = canonicalPolicyType(policy.policy_type);
     byType.set(label, (byType.get(label) || 0) + 1);
   });
   renderAnalyticsBreakdown(
@@ -848,16 +869,18 @@ function renderAnalytics() {
   );
 
   const clientsWithMatchingPolicies = clients.filter((client) =>
-    !policyType || getPolicies(client).some((policy) => policy.policy_type === policyType));
+    !policyType || getPolicies(client).some((policy) =>
+      canonicalPolicyType(policy.policy_type) === policyType));
   const activeClients = clientsWithMatchingPolicies.filter((client) =>
     getPolicies(client).some((policy) =>
-      policy.status === "active" && (!policyType || policy.policy_type === policyType))).length;
+      policy.status === "active"
+        && (!policyType || canonicalPolicyType(policy.policy_type) === policyType))).length;
   const clientsWithoutPolicy = clients.filter((client) =>
     policyType
-      ? !getPolicies(client).some((policy) => policy.policy_type === policyType)
+      ? !getPolicies(client).some((policy) => canonicalPolicyType(policy.policy_type) === policyType)
       : getPolicies(client).length === 0).length;
   const matchingPolicyCount = allPolicyRows.filter(({ policy }) =>
-    !policyType || policy.policy_type === policyType).length;
+    !policyType || canonicalPolicyType(policy.policy_type) === policyType).length;
   const averagePolicies = clientsWithMatchingPolicies.length
     ? (matchingPolicyCount / clientsWithMatchingPolicies.length).toFixed(1)
     : "0.0";
@@ -1041,6 +1064,8 @@ function showView(name) {
 
 function openModal(client = null) {
   const form = document.querySelector("#client-form");
+  const policyTypeSelect = form.elements.policyType;
+  policyTypeSelect.querySelectorAll("[data-legacy-policy-type]").forEach((option) => option.remove());
   form.reset();
   document.querySelector("#modal-title").textContent = client ? "Edit client" : "Add a client";
   form.querySelector('button[type="submit"]').textContent = client ? "Save changes" : "Save client";
@@ -1051,7 +1076,14 @@ function openModal(client = null) {
   form.elements.source.value = client?.source || "";
   form.elements.notes.value = client?.notes || "";
   const policy = client ? primaryPolicy(client) : null;
-  form.elements.policyType.value = policy?.policy_type || "Life insurance";
+  if (policy?.policy_type && !policyTypes.includes(policy.policy_type)) {
+    const legacyOption = document.createElement("option");
+    legacyOption.value = policy.policy_type;
+    legacyOption.textContent = `${policy.policy_type} (saved)`;
+    legacyOption.dataset.legacyPolicyType = "";
+    policyTypeSelect.append(legacyOption);
+  }
+  policyTypeSelect.value = policy?.policy_type || "Life insurance";
   form.elements.insurer.value = policy?.insurer || "Others";
   form.elements.policyName.value = policy?.policy_name || "";
   form.elements.applicationType.value = policy?.application_type || "New";
@@ -1079,7 +1111,9 @@ function focusAfterDialog(opener) {
 
 function closeModal(restoreFocus = true) {
   modal.hidden = true;
-  document.querySelector("#client-form").reset();
+  const form = document.querySelector("#client-form");
+  form.reset();
+  form.elements.policyType.querySelectorAll("[data-legacy-policy-type]").forEach((option) => option.remove());
   if (restoreFocus) focusAfterDialog(clientModalOpener);
   clientModalOpener = null;
 }
@@ -1147,6 +1181,8 @@ function closePayoutModal(restoreFocus = true) {
 
 function openLeadModal(lead = null) {
   const form = document.querySelector("#lead-form");
+  const insuranceTypeSelect = form.elements.insuranceType;
+  insuranceTypeSelect.querySelectorAll("[data-legacy-policy-type]").forEach((option) => option.remove());
   form.reset();
   document.querySelector("#lead-modal-title").textContent = lead ? "Edit lead" : "Add a lead";
   form.querySelector('button[type="submit"]').textContent = lead ? "Save changes" : "Save lead";
@@ -1159,7 +1195,14 @@ function openLeadModal(lead = null) {
   const age = ageFromDateOfBirth(lead?.date_of_birth);
   form.elements.age.value = age === "" ? "" : age;
   form.elements.insurer.value = lead?.insurer || "Others";
-  form.elements.insuranceType.value = lead?.insurance_type || "Health";
+  if (lead?.insurance_type && !policyTypes.includes(lead.insurance_type)) {
+    const legacyOption = document.createElement("option");
+    legacyOption.value = lead.insurance_type;
+    legacyOption.textContent = `${lead.insurance_type} (saved)`;
+    legacyOption.dataset.legacyPolicyType = "";
+    insuranceTypeSelect.append(legacyOption);
+  }
+  insuranceTypeSelect.value = lead?.insurance_type || "Health insurance";
   form.elements.applicationType.value = lead?.application_type || "New";
   form.elements.policyName.value = lead?.policy_name || "";
   form.elements.followUpDate.value = lead?.follow_up_date || "";
@@ -1172,7 +1215,9 @@ function openLeadModal(lead = null) {
 
 function closeLeadModal(restoreFocus = true) {
   leadModal.hidden = true;
-  document.querySelector("#lead-form").reset();
+  const form = document.querySelector("#lead-form");
+  form.reset();
+  form.elements.insuranceType.querySelectorAll("[data-legacy-policy-type]").forEach((option) => option.remove());
   if (restoreFocus) focusAfterDialog(leadModalOpener);
   leadModalOpener = null;
 }
@@ -1234,7 +1279,7 @@ function downloadLeadCalendar(lead) {
     id: lead.id,
     date: lead.follow_up_date,
     summary: `Lead follow-up: ${lead.full_name}`,
-    description: `${lead.insurer} ${lead.insurance_type} insurance (${lead.application_type}) ${lead.policy_name} follow-up.`,
+    description: `${lead.insurer} ${leadInsuranceTypeLabel(lead.insurance_type)} (${lead.application_type}) ${lead.policy_name} follow-up.`,
   })];
   downloadCalendarFile(events, "policydairy-lead-follow-up.ics", "Add a follow-up date to this lead first.");
 }
@@ -1258,7 +1303,7 @@ function emailLead(lead) {
   }
   const followUp = lead.follow_up_date ? formatDate(lead.follow_up_date) : "soon";
   const subject = `Following up about ${lead.policy_name}`;
-  const body = `Hi ${lead.full_name.split(" ")[0]},\r\n\r\nI wanted to follow up about ${lead.insurer} ${lead.insurance_type} insurance (${lead.application_type}) ${lead.policy_name}${lead.follow_up_date ? ` on ${followUp}` : ""}. Let me know a convenient time to talk.\r\n\r\nBest,`;
+  const body = `Hi ${lead.full_name.split(" ")[0]},\r\n\r\nI wanted to follow up about ${lead.insurer} ${leadInsuranceTypeLabel(lead.insurance_type)} (${lead.application_type}) ${lead.policy_name}${lead.follow_up_date ? ` on ${followUp}` : ""}. Let me know a convenient time to talk.\r\n\r\nBest,`;
   window.location.href = `mailto:${encodeURIComponent(lead.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
@@ -1288,7 +1333,7 @@ function whatsappClient(client) {
 }
 
 function whatsappLead(lead) {
-  const message = `Hi ${lead.full_name.split(" ")[0]}, I wanted to follow up about ${lead.insurer} ${lead.insurance_type} insurance (${lead.application_type}) ${lead.policy_name}. Let me know a convenient time to talk.`;
+  const message = `Hi ${lead.full_name.split(" ")[0]}, I wanted to follow up about ${lead.insurer} ${leadInsuranceTypeLabel(lead.insurance_type)} (${lead.application_type}) ${lead.policy_name}. Let me know a convenient time to talk.`;
   openWhatsApp(lead.phone, message);
 }
 
