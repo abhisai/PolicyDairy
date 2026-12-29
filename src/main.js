@@ -208,7 +208,7 @@ async function loadWorkspace(user) {
 async function loadClients() {
   const { data, error } = await supabase
     .from("clients")
-    .select("id, full_name, email, phone, source, notes, created_at, updated_at, policies(id, policy_type, insurer, policy_name, application_type, applied_date, inception_date, policy_reference, status, annual_premium, renewal_date)")
+    .select("id, full_name, email, phone, source, notes, created_at, updated_at, policies(id, policy_type, insurer, policy_name, application_type, applied_date, inception_date, policy_reference, status, annual_premium, sum_insured, renewal_date)")
     .order("full_name", { ascending: true });
   if (error) throw error;
   clients.splice(0, clients.length, ...(data || []));
@@ -684,8 +684,9 @@ function renderAnalyticsBreakdown(target, items, valueKey = "count") {
     ? items.map((item) => {
       const value = Number(item[valueKey]) || 0;
       const width = maximum ? Math.round((value / maximum) * 100) : 0;
-      const detail = item.amount !== undefined
-        ? `${formatPayoutAmount(item.amount)} · ${item.count} polic${item.count === 1 ? "y" : "ies"}`
+      const metric = item[valueKey];
+      const detail = metric !== undefined && valueKey !== "count"
+        ? `${formatPayoutAmount(metric)} · ${item.count} polic${item.count === 1 ? "y" : "ies"}`
         : `${item.count} polic${item.count === 1 ? "y" : "ies"}`;
       return `<div class="analytics-breakdown-row">
         <span class="analytics-breakdown-label">${safeText(item.label)}</span>
@@ -714,6 +715,9 @@ function renderAnalytics() {
       && policy.inception_date);
   const issuedPolicies = issuedRows.map(({ policy }) => policy);
   const recordedPremium = issuedPolicies.reduce((sum, policy) => sum + (Number(policy.annual_premium) || 0), 0);
+  const totalSumInsured = issuedPolicies.reduce((sum, policy) => sum + (Number(policy.sum_insured) || 0), 0);
+  const policiesWithSumInsured = issuedPolicies.filter((policy) => policy.sum_insured !== null
+    && policy.sum_insured !== undefined).length;
   const yearClients = clients.filter((client) =>
     matchesAnalyticsPeriod(client.created_at, year, month)
       && (!policyType || getPolicies(client).some((policy) => policy.policy_type === policyType)));
@@ -729,6 +733,9 @@ function renderAnalytics() {
   document.querySelector("#analytics-premium-total").textContent = formatPayoutAmount(recordedPremium);
   document.querySelector("#analytics-premium-caption").textContent =
     `Policies issued · ${periodLabel}${typeCaption}`;
+  document.querySelector("#analytics-sum-insured-total").textContent = formatPayoutAmount(totalSumInsured);
+  document.querySelector("#analytics-sum-insured-caption").textContent =
+    `Recorded on ${policiesWithSumInsured} issued polic${policiesWithSumInsured === 1 ? "y" : "ies"} · ${periodLabel}${typeCaption}`;
   document.querySelector("#analytics-new-clients").textContent = yearClients.length;
   document.querySelector("#analytics-new-clients").parentElement.querySelector(".stat-foot").textContent =
     `Created in ${periodLabel}${typeCaption}`;
@@ -736,12 +743,18 @@ function renderAnalytics() {
   document.querySelector("#analytics-payout-caption").textContent =
     `${paidPolicies.size} polic${paidPolicies.size === 1 ? "y" : "ies"} · ${yearPayouts.length} records · ${periodLabel}${typeCaption}`;
 
-  const monthTotals = Array.from({ length: 12 }, (_, month) => ({ month, count: 0, premium: 0 }));
+  const monthTotals = Array.from({ length: 12 }, (_, month) => ({
+    month,
+    count: 0,
+    premium: 0,
+    sumInsured: 0,
+  }));
   issuedPolicies.forEach((policy) => {
     const month = dateValue(policy.inception_date)?.getMonth();
     if (month === undefined || month === null) return;
     monthTotals[month].count += 1;
     monthTotals[month].premium += Number(policy.annual_premium) || 0;
+    monthTotals[month].sumInsured += Number(policy.sum_insured) || 0;
   });
   const maxMonthlyPolicies = Math.max(...monthTotals.map((item) => item.count), 0);
   const visibleMonthTotals = month === ""
@@ -755,7 +768,10 @@ function renderAnalytics() {
       <span>${label}</span>
       <span class="analytics-bar" aria-hidden="true"><span style="width:${width}%"></span></span>
       <strong>${item.count} polic${item.count === 1 ? "y" : "ies"}</strong>
-      <small>${formatPayoutAmount(item.premium)}</small>
+      <small class="analytics-month-values">
+        <span>Premium ${formatPayoutAmount(item.premium)}</span>
+        <span>Sum insured ${formatPayoutAmount(item.sumInsured)}</span>
+      </small>
     </div>`;
   }).join("");
 
@@ -777,6 +793,38 @@ function renderAnalytics() {
   renderAnalyticsBreakdown(
     document.querySelector("#analytics-insurer-breakdown"),
     [...byInsurer.values()].sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label)),
+    "amount",
+  );
+
+  const sumInsuredByInsurer = new Map();
+  issuedPolicies.forEach((policy) => {
+    if (policy.sum_insured === null || policy.sum_insured === undefined) return;
+    const label = policy.insurer || "Not recorded";
+    const current = sumInsuredByInsurer.get(label) || { label, count: 0, amount: 0 };
+    current.count += 1;
+    current.amount += Number(policy.sum_insured) || 0;
+    sumInsuredByInsurer.set(label, current);
+  });
+  renderAnalyticsBreakdown(
+    document.querySelector("#analytics-sum-insured-insurer-breakdown"),
+    [...sumInsuredByInsurer.values()]
+      .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label)),
+    "amount",
+  );
+
+  const sumInsuredByType = new Map();
+  issuedPolicies.forEach((policy) => {
+    if (policy.sum_insured === null || policy.sum_insured === undefined) return;
+    const label = policy.policy_type || "Not recorded";
+    const current = sumInsuredByType.get(label) || { label, count: 0, amount: 0 };
+    current.count += 1;
+    current.amount += Number(policy.sum_insured) || 0;
+    sumInsuredByType.set(label, current);
+  });
+  renderAnalyticsBreakdown(
+    document.querySelector("#analytics-sum-insured-type-breakdown"),
+    [...sumInsuredByType.values()]
+      .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label)),
     "amount",
   );
 
@@ -866,6 +914,7 @@ function renderAnalytics() {
 
   const allPolicies = allPolicyRows.map(({ policy }) => policy);
   const missingPremium = allPolicies.filter((policy) => policy.annual_premium === null || policy.annual_premium === undefined).length;
+  const missingSumInsured = allPolicies.filter((policy) => policy.sum_insured === null || policy.sum_insured === undefined).length;
   const missingInception = allPolicies.filter((policy) => !policy.inception_date).length;
   const missingApplied = allPolicies.filter((policy) => !policy.applied_date).length;
   const missingRenewal = allPolicies.filter((policy) =>
@@ -874,6 +923,7 @@ function renderAnalytics() {
   const payoutsWithoutPolicy = payouts.filter((payout) => !payout.policy_id).length;
   const completenessItems = [
     { label: "Policies missing recorded annual premium", count: missingPremium },
+    { label: "Policies missing sum insured", count: missingSumInsured },
     { label: "Policies missing inception date", count: missingInception },
     { label: "Policies missing applied date", count: missingApplied },
     { label: "Active/pending policies missing renewal date", count: missingRenewal },
@@ -1011,6 +1061,7 @@ function openModal(client = null) {
   form.elements.policyNumber.value = policy?.policy_reference || "";
   form.elements.policyStatus.value = policy?.status || "active";
   form.elements.premium.value = policy?.annual_premium ?? "";
+  form.elements.sumInsured.value = policy?.sum_insured ?? "";
   form.elements.renewalDate.value = policy?.renewal_date || "";
   form.dataset.clientId = client?.id || "";
   clientModalOpener = document.activeElement;
@@ -1312,6 +1363,7 @@ async function handlePasswordUpdate(event) {
 function formValues(form) {
   const values = new FormData(form);
   const premiumValue = String(values.get("premium") || "").trim();
+  const sumInsuredValue = String(values.get("sumInsured") || "").trim();
   return {
     p_workspace_id: workspaceId,
     p_full_name: String(values.get("name") || "").trim(),
@@ -1328,6 +1380,7 @@ function formValues(form) {
     p_policy_reference: String(values.get("policyNumber") || "").trim() || null,
     p_policy_status: String(values.get("policyStatus") || "active"),
     p_annual_premium: premiumValue ? Number(premiumValue) : null,
+    p_sum_insured: sumInsuredValue ? Number(sumInsuredValue) : null,
     p_renewal_date: String(values.get("renewalDate") || "") || null,
   };
 }
@@ -1344,7 +1397,7 @@ async function saveClient(event) {
   submit.disabled = true;
   try {
     const clientId = form.dataset.clientId || null;
-    const { error } = await supabase.rpc("save_client_with_policy", {
+    const { error } = await supabase.rpc("save_client_with_policy_and_sum_insured", {
       ...payload,
       p_client_id: clientId,
     });

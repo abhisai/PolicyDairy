@@ -404,7 +404,7 @@
             <div>
               <p class="eyebrow">YOUR BUSINESS AT A GLANCE</p>
               <h1 id="analytics-title" tabindex="-1">Analytics</h1>
-              <p class="page-subtitle">Policy, premium, client, renewal, and payout insights from your records.</p>
+              <p class="page-subtitle">Policy, premium, sum insured, client, renewal, and payout insights from your records.</p>
             </div>
             <div class="analytics-filters" aria-label="Analytics filters">
               <label class="filter-field">Year
@@ -436,6 +436,11 @@
               <div class="stat-foot" id="analytics-premium-caption">On selected policies</div>
             </article>
             <article class="stat-card">
+              <div class="stat-top"><span>Total sum insured</span><span class="stat-icon blue-icon" aria-hidden="true">◈</span></div>
+              <div class="stat-number" id="analytics-sum-insured-total">₹0</div>
+              <div class="stat-foot" id="analytics-sum-insured-caption">Recorded on issued policies</div>
+            </article>
+            <article class="stat-card">
               <div class="stat-top"><span>New clients</span><span class="stat-icon violet-icon" aria-hidden="true">♙</span></div>
               <div class="stat-number" id="analytics-new-clients">0</div>
               <div class="stat-foot">Based on client record creation date</div>
@@ -464,6 +469,18 @@
                 <div><h2>Premium by insurer</h2><p>Recorded annual premium on policies issued in selected period</p></div>
               </div>
               <div class="analytics-breakdown" id="analytics-insurer-breakdown"></div>
+            </section>
+            <section class="card analytics-card">
+              <div class="card-heading">
+                <div><h2>Sum insured by insurer</h2><p>Recorded coverage amounts on policies issued in selected period</p></div>
+              </div>
+              <div class="analytics-breakdown" id="analytics-sum-insured-insurer-breakdown"></div>
+            </section>
+            <section class="card analytics-card">
+              <div class="card-heading">
+                <div><h2>Sum insured by policy type</h2><p>Coverage amounts grouped by policy type in the selected period</p></div>
+              </div>
+              <div class="analytics-breakdown" id="analytics-sum-insured-type-breakdown"></div>
             </section>
             <section class="card analytics-card">
               <div class="card-heading">
@@ -658,6 +675,7 @@
                 </select>
               </label>
               <label class="field">Annual premium<input name="premium" type="number" min="0" max="100000000" step="0.01" placeholder="Optional" /></label>
+              <label class="field">Sum insured<input name="sumInsured" type="number" min="0" max="99999999999999" step="0.01" placeholder="Optional" /></label>
               <label class="field field-wide">Next renewal date<input name="renewalDate" type="date" /></label>
             </div>
           </fieldset>

@@ -865,3 +865,14 @@ td { padding: 14px 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
   .filter-select { font-size: 12px; }
   .modal { padding: 20px 16px; }
 }
+
+.analytics-summary-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.analytics-month-values { display: grid; gap: 2px; white-space: normal; }
+
+@media (max-width: 1200px) {
+  .analytics-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 780px) {
+  .analytics-month-row { grid-template-columns: 58px minmax(24px, 1fr) 60px minmax(92px, 1fr); }
+}
