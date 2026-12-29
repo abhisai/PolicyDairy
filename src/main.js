@@ -1265,8 +1265,8 @@ function emailLead(lead) {
 function openWhatsApp(phone, message) {
   const rawPhone = String(phone || "").trim();
   const digits = rawPhone.replace(/\D/g, "");
-  if ((!rawPhone.startsWith("+") && !rawPhone.startsWith("00")) || digits.length < 8 || digits.length > 15) {
-    announce("Add a valid phone number with its country code to use WhatsApp.", true);
+  if (!digits) {
+    announce("Add a phone number with at least one digit to use WhatsApp.", true);
     return;
   }
   const internationalNumber = rawPhone.startsWith("00") ? digits.slice(2) : digits;
